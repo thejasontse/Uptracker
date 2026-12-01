@@ -46,19 +46,33 @@ function parseRange(rv) {
 }
 
 // Parse *text* as a datetime and return epoch seconds, or null. Mirrors
-// parse_datetime in app/parser.py: Date.parse covers the formats browsers
-// accept (ISO 8601 with offsets, "YYYY-MM-DD HH:MM:SS", "MM/DD/YYYY", …).
+// parse_datetime in app/parser.py: Date.parse covers ISO 8601 and the common
+// browser-recognised spellings; the explicit fallbacks below cover the
+// space-separated forms Firefox rejects ("2026-01-02 03:04:05", date + "Z").
 function parseDatetime(text) {
   const s = String(text ?? '').trim();
   if (!s) return null;
-  const t = Date.parse(s);
+  let t = Date.parse(s);
+  if (Number.isNaN(t)) {
+    // "YYYY-MM-DD HH:MM[:SS]" — treat as local time by parsing components.
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+    if (m) {
+      const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+      t = d.getTime();
+    }
+  }
+  if (Number.isNaN(t)) {
+    // Date-only with a trailing Z ("2027-02-22Z").
+    const m = /^(\d{4})-(\d{2})-(\d{2})Z$/.exec(s);
+    if (m) t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  }
   return Number.isNaN(t) ? null : t / 1000;
 }
 
 // Relative datetime offsets like "-1d", "+2h", "30m" (mirrors _RELATIVE_RE in
 // app/rules.py). A bare offset means "in the past"; "now" is the current time.
-const RELATIVE_RE = /^([+-]?)(\d+(?:\.\d+)?)\s*([smhdw])$/;
-const UNIT_SECONDS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
+const RELATIVE_RE = /^([+-]?)(\d+(?:\.\d+)?)\s*(y|w|d|h|s|m)$/i;
+const UNIT_SECONDS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, y: 31536000 };
 
 // Parse a rule comparison value as epoch seconds, or null. Mirrors
 // parse_rule_datetime in app/rules.py: absolute datetimes, "now", and
@@ -69,11 +83,32 @@ function parseRuleDatetime(text) {
   if (s.toLowerCase() === 'now') return Date.now() / 1000;
   const m = RELATIVE_RE.exec(s);
   if (m) {
-    const seconds = parseFloat(m[2]) * UNIT_SECONDS[m[3]];
+    const seconds = parseFloat(m[2]) * UNIT_SECONDS[m[3].toLowerCase()];
     // "+" means future; "-" and bare mean past.
     return Date.now() / 1000 + (m[1] === '+' ? seconds : -seconds);
   }
   return parseDatetime(s);
+}
+
+// True when *text* is a complete number ("50", "-3.5"), not just something
+// parseFloat can chew on the front of ("+1y" -> 1, "2026-01-01" -> 2026).
+function looksLikeNumber(text) {
+  const s = String(text ?? '').trim();
+  return s !== '' && !isNaN(Number(s));
+}
+
+// True when *text* is a datetime rule value: an offset, "now", or something
+// that parses as a date but not as a plain number. Mirrors the backend's
+// float()-first order in _coerce — except that JS parseFloat accepts leading
+// junk ("+1y" -> 1), so anything starting with a sign or ending in an offset/
+// date unit must be treated as a datetime, not a number.
+function looksLikeDatetime(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  if (s.toLowerCase() === 'now' || RELATIVE_RE.test(s)) return true;
+  if (/^[+-]/.test(s)) return true;   // "+1y", "-30d": never a plain number here
+  if (isNaN(Number(s))) return parseDatetime(s) !== null;
+  return false;
 }
 
 // Split a between-range into two bound strings, mirroring _split_range_parts
@@ -123,11 +158,14 @@ export function compare(op, ruleValue, value) {
   // prefix so "5%" still evaluates against gt/lt/gte/lte/between rules.
   const num = typeof value.num === 'number' ? value.num : leadingNum(text);
   let cnumParsed = parseFloat(rv);
-  let cnum = rv !== '' && !Number.isNaN(cnumParsed) ? cnumParsed : null;
+  // JS parseFloat accepts leading junk ("+1y" -> 1, "2026-01-01" -> 2026), so
+  // only trust it for strings that are a complete number; datetime-looking rule
+  // values fall through to the offset/date branch below.
+  let cnum = rv !== '' && !Number.isNaN(cnumParsed) && looksLikeNumber(rv) ? cnumParsed : null;
   // Mirror backend _coerce: a non-numeric rule value may be a datetime or a
   // relative offset ("-1d", "now"); only meaningful when the metric side has a
   // numeric value (a datetime cast stores epoch seconds in num).
-  if (cnum === null && rv !== '' && num !== null) {
+  if (cnum === null && rv !== '' && num !== null && looksLikeDatetime(rv)) {
     const d = parseRuleDatetime(rv);
     if (d !== null) cnum = d;
   }
@@ -169,7 +207,9 @@ export function compare(op, ruleValue, value) {
     }
     case 'between': {
       let range = parseRange(rv);
-      if (!range) range = parseDateRange(rv);   // datetime bounds ("2026-01-01, -1d")
+      // Datetime bounds only when the parts aren't plain numbers, mirroring
+      // the backend's numeric-first _parse_range.
+      if (!range && splitRangeParts(rv).some(looksLikeDatetime)) range = parseDateRange(rv);
       if (!range) return { match: false, error: "expected two numbers 'min, max'" };
       if (num === null) return { match: false, error: `value '${text}' is not numeric` };
       return { match: num >= range[0] && num <= range[1], error: null };

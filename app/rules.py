@@ -90,8 +90,8 @@ def _leading_num(text: str) -> float | None:
 
 # Relative datetime offsets: "-1d", "+2h", "30m", "now". The sign is optional;
 # a bare offset means "in the past" (subtract), matching how uptime/last-seen
-# rules are phrased ("older than 1 day"). Unit letters: s/m/h/d/w.
-_RELATIVE_RE = re.compile(r"^([+-]?)(\d+(?:\.\d+)?)\s*([smhdw])$")
+# rules are phrased ("older than 1 day"). Unit letters: s/m/h/d/w/y.
+_RELATIVE_RE = re.compile(r"^([+-]?)(\d+(?:\.\d+)?)\s*(y|w|d|h|s|m)$", re.IGNORECASE)
 
 # A datetime that already carries a time component (so a space-separated date
 # and time is one value, not two range parts).
@@ -145,7 +145,8 @@ def parse_rule_datetime(text: str) -> float | None:
     m = _RELATIVE_RE.match(s)
     if m:
         sign, amount, unit = m.group(1), float(m.group(2)), m.group(3)
-        seconds = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+        seconds = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800,
+                            "y": 31536000}[unit.lower()]
         # "+" means future; "-" and bare mean past.
         return time.time() + (seconds if sign == "+" else -seconds)
     return parse_datetime(s)

@@ -134,6 +134,10 @@ def test_rule_datetime_relative_offsets():
     assert parse_rule_datetime("-1d") == pytest.approx(now - 86400, abs=5)
     assert parse_rule_datetime("+2h") == pytest.approx(now + 7200, abs=5)
     assert parse_rule_datetime("30m") == pytest.approx(now - 1800, abs=5)
+    assert parse_rule_datetime("+1y") == pytest.approx(now + 31536000, abs=5)
+    assert parse_rule_datetime("2W") == pytest.approx(now - 1209600, abs=5)  # case-insensitive
+    # 'm' is minutes; the alternation order must not let it eat "6m" as month.
+    assert parse_rule_datetime("+6m") == pytest.approx(now + 360, abs=5)
     assert parse_rule_datetime("now") == pytest.approx(now, abs=5)
     assert parse_rule_datetime("nonsense") is None
     # "older than a day" rule: an old timestamp matches lt -1d.
@@ -146,6 +150,15 @@ def test_rule_datetime_relative_offsets():
     # commas/whitespace as one separator, so bounds with spaces need a comma
     # with no surrounding space ("2019-01-01 00:00:00,-1d").
     assert rule_matches(_rule("between", "2019-01-01 00:00:00,-1d"), old)
+
+
+def test_rule_relative_offset_units_are_minutes_not_months():
+    # Regression: a regex character-class ordering once made "+6m" match the
+    # month branch and resolve to ~6 minutes instead of 6*60 seconds. Months
+    # are not an offset unit at all; "within 6 months" is written "+180d".
+    from app.rules import parse_rule_datetime as prd
+    import time
+    assert prd("+6m") == pytest.approx(time.time() + 360, abs=5)
 
 
 def test_rule_datetime_numeric_metric_unaffected():
