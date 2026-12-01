@@ -45,6 +45,73 @@ function parseRange(rv) {
   return [lo, hi];
 }
 
+// Parse *text* as a datetime and return epoch seconds, or null. Mirrors
+// parse_datetime in app/parser.py: Date.parse covers the formats browsers
+// accept (ISO 8601 with offsets, "YYYY-MM-DD HH:MM:SS", "MM/DD/YYYY", …).
+function parseDatetime(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return null;
+  const t = Date.parse(s);
+  return Number.isNaN(t) ? null : t / 1000;
+}
+
+// Relative datetime offsets like "-1d", "+2h", "30m" (mirrors _RELATIVE_RE in
+// app/rules.py). A bare offset means "in the past"; "now" is the current time.
+const RELATIVE_RE = /^([+-]?)(\d+(?:\.\d+)?)\s*([smhdw])$/;
+const UNIT_SECONDS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
+
+// Parse a rule comparison value as epoch seconds, or null. Mirrors
+// parse_rule_datetime in app/rules.py: absolute datetimes, "now", and
+// relative offsets resolved against the current time.
+function parseRuleDatetime(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return null;
+  if (s.toLowerCase() === 'now') return Date.now() / 1000;
+  const m = RELATIVE_RE.exec(s);
+  if (m) {
+    const seconds = parseFloat(m[2]) * UNIT_SECONDS[m[3]];
+    // "+" means future; "-" and bare mean past.
+    return Date.now() / 1000 + (m[1] === '+' ? seconds : -seconds);
+  }
+  return parseDatetime(s);
+}
+
+// Split a between-range into two bound strings, mirroring _split_range_parts
+// in app/rules.py: whitespace/comma runs first, then re-join at comma or
+// time-component boundaries so "2019-01-01 00:00:00,-1d" works.
+const HAS_TIME = /\d[ T]\d{2}:\d{2}/;
+function splitRangeParts(rv) {
+  const parts = String(rv ?? '').trim().split(/[,\s]+/).filter(Boolean);
+  if (parts.length !== 2 && parts.length > 2) {
+    const out = [];
+    for (const p of parts) {
+      if (!out.length) { out.push(p); continue; }
+      const prev = out[out.length - 1];
+      const comma = /,\s*$/.exec(prev);
+      if (comma && HAS_TIME.test(prev.slice(0, comma.index))) {
+        out[out.length - 1] = prev.slice(0, comma.index);
+        out.push(p);
+      } else if (HAS_TIME.test(prev) && !HAS_TIME.test(p)) {
+        out.push(p);
+      } else {
+        out[out.length - 1] = `${prev} ${p}`;
+      }
+    }
+    return out;
+  }
+  return parts;
+}
+
+// Parse a between-range as two datetime bounds ("2026-01-01, -1d"), or null.
+function parseDateRange(rv) {
+  const parts = splitRangeParts(rv);
+  if (parts.length !== 2) return null;
+  const lo = parseRuleDatetime(parts[0]);
+  const hi = parseRuleDatetime(parts[1]);
+  if (lo === null || hi === null) return null;
+  return [lo, hi];
+}
+
 // Evaluate one operator against *value* ({num, txt, raw, error}).
 export function compare(op, ruleValue, value) {
   if (op === 'missing') return { match: !!(value && value.error), error: null };
@@ -55,14 +122,21 @@ export function compare(op, ruleValue, value) {
   // Mirror backend _coerce: no parsed num -> use the text's leading numeric
   // prefix so "5%" still evaluates against gt/lt/gte/lte/between rules.
   const num = typeof value.num === 'number' ? value.num : leadingNum(text);
-  const cnumParsed = parseFloat(rv);
-  const cnum = rv !== '' && !Number.isNaN(cnumParsed) ? cnumParsed : null;
+  let cnumParsed = parseFloat(rv);
+  let cnum = rv !== '' && !Number.isNaN(cnumParsed) ? cnumParsed : null;
+  // Mirror backend _coerce: a non-numeric rule value may be a datetime or a
+  // relative offset ("-1d", "now"); only meaningful when the metric side has a
+  // numeric value (a datetime cast stores epoch seconds in num).
+  if (cnum === null && rv !== '' && num !== null) {
+    const d = parseRuleDatetime(rv);
+    if (d !== null) cnum = d;
+  }
   switch (op) {
     case 'gt':
     case 'lt':
     case 'gte':
     case 'lte': {
-      if (cnum === null) return { match: false, error: `rule value '${rv}' is not numeric` };
+      if (cnum === null) return { match: false, error: `rule value '${rv}' is not numeric or a datetime` };
       if (num === null) return { match: false, error: `value '${text}' is not numeric` };
       if (op === 'gt') return { match: num > cnum, error: null };
       if (op === 'lt') return { match: num < cnum, error: null };
@@ -94,7 +168,8 @@ export function compare(op, ruleValue, value) {
       return { match: op === 'is' ? got === want : got !== want, error: null };
     }
     case 'between': {
-      const range = parseRange(rv);
+      let range = parseRange(rv);
+      if (!range) range = parseDateRange(rv);   // datetime bounds ("2026-01-01, -1d")
       if (!range) return { match: false, error: "expected two numbers 'min, max'" };
       if (num === null) return { match: false, error: `value '${text}' is not numeric` };
       return { match: num >= range[0] && num <= range[1], error: null };

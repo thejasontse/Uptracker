@@ -38,6 +38,24 @@ def test_cast_int_float_bool_str():
     assert extract("v=3", r"v=(\d+)", 1, "str").num is None
 
 
+def test_cast_datetime_formats():
+    from datetime import datetime, timezone
+    expected = datetime(2026, 1, 2, 3, 4, 5).timestamp()
+    assert extract("boot=2026-01-02 03:04:05", r"boot=(.+)", 1, "datetime").num == expected
+    assert extract("boot=2026-01-02T03:04:05", r"boot=(\S+)", 1, "datetime").num == expected
+    # Date-only parses as local midnight.
+    assert extract("d=2026-01-02", r"d=(\S+)", 1, "datetime").num == \
+        datetime(2026, 1, 2).timestamp()
+    # Timezone-aware ISO uses its own offset (UTC), not local time.
+    utc_expected = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
+    assert extract("d=2026-01-02T03:04:05+00:00", r"d=(\S+)", 1, "datetime").num == utc_expected
+
+
+def test_cast_datetime_invalid():
+    v = extract("boot=nonsense", r"boot=(\S+)", 1, "datetime")
+    assert not v.ok and "cannot cast to datetime" in v.error
+
+
 # ---------------- rules ----------------
 def _rule(op, value, sid=1, prio=0):
     return RuleRow(1, op, value, sid, prio)
@@ -96,6 +114,49 @@ def test_rule_comparisons_with_unit_text():
     # Non-numeric text still never matches a numeric comparison.
     up = extract("UP", r"(\w+)", 1, "auto")
     assert not rule_matches(_rule("gt", "0"), up)
+
+
+def test_rule_datetime_comparisons():
+    # A datetime metric stores epoch seconds in num, so gt/lt/between compare
+    # chronologically against absolute datetime rule values.
+    v = extract("boot=2026-01-02 03:04:05", r"boot=(.+)", 1, "datetime")
+    assert rule_matches(_rule("gt", "2026-01-01 00:00:00"), v)
+    assert not rule_matches(_rule("lt", "2026-01-01 00:00:00"), v)
+    assert rule_matches(_rule("eq", "2026-01-02 03:04:05"), v)
+    assert rule_matches(_rule("between", "2026-01-01, 2026-02-01"), v)
+
+
+def test_rule_datetime_relative_offsets():
+    import time
+    from app.rules import parse_rule_datetime
+    now = time.time()
+    # A bare offset means "in the past"; "+" means future.
+    assert parse_rule_datetime("-1d") == pytest.approx(now - 86400, abs=5)
+    assert parse_rule_datetime("+2h") == pytest.approx(now + 7200, abs=5)
+    assert parse_rule_datetime("30m") == pytest.approx(now - 1800, abs=5)
+    assert parse_rule_datetime("now") == pytest.approx(now, abs=5)
+    assert parse_rule_datetime("nonsense") is None
+    # "older than a day" rule: an old timestamp matches lt -1d.
+    old = extract("seen=2020-01-01 00:00:00", r"seen=(.+)", 1, "datetime")
+    recent = extract(f"seen={time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))}",
+                     r"seen=(.+)", 1, "datetime")
+    assert rule_matches(_rule("lt", "-1d"), old)
+    assert not rule_matches(_rule("lt", "-1d"), recent)
+    # between with datetime bounds. Note: the range splitter treats runs of
+    # commas/whitespace as one separator, so bounds with spaces need a comma
+    # with no surrounding space ("2019-01-01 00:00:00,-1d").
+    assert rule_matches(_rule("between", "2019-01-01 00:00:00,-1d"), old)
+
+
+def test_rule_datetime_numeric_metric_unaffected():
+    # Plain numeric metrics still accept plain numbers; a datetime-looking rule
+    # value is not silently applied to them (it parses as epoch seconds only
+    # when the metric itself is a datetime cast).
+    v = extract("x 50", r"(\d+)", 1, "auto")
+    assert rule_matches(_rule("gt", "40"), v)
+    m, err = compare("gt", "2026-01-01 00:00:00", v)
+    # The rule value parses to epoch seconds; 50 is far below it — no match.
+    assert m is False and err is None
 
 
 def test_rule_missing_present():
@@ -189,8 +250,8 @@ def test_compare_every_op_is_dispatched():
 def test_compare_numeric_ops_types():
     assert compare("gt", "10", INT()) == (True, None)
     assert compare("gt", "50", INT()) == (False, None)
-    assert compare("lt", "abc", INT())[0] is False
-    assert compare("lt", "abc", INT())[1] == "rule value 'abc' is not numeric"
+    m, err = compare("lt", "abc", INT())
+    assert m is False and err == "rule value 'abc' is not numeric or a datetime"
     # Unit-suffixed text falls back to its leading number.
     assert compare("gte", "85", PCT()) == (True, None)
     assert compare("lte", "80", PCT()) == (False, None)
@@ -254,7 +315,7 @@ def test_evaluate_metric_detailed_reports_errors():
     ]
     sid, errors = evaluate_metric_detailed(rules, INT(), ranks)
     assert sid == 3
-    assert [(r.id, e) for r, e in errors] == [(1, "rule value 'abc' is not numeric")]
+    assert [(r.id, e) for r, e in errors] == [(1, "rule value 'abc' is not numeric or a datetime")]
 
 
 # ---------------- crypto ----------------

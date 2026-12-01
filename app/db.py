@@ -132,7 +132,7 @@ CREATE TABLE IF NOT EXISTS metrics (
     name         TEXT NOT NULL,
     regex        TEXT NOT NULL,
     group_index  INTEGER NOT NULL DEFAULT 1,
-    cast         TEXT NOT NULL DEFAULT 'auto',      -- auto|int|float|str|bool
+    cast         TEXT NOT NULL DEFAULT 'auto',      -- auto|int|float|str|bool|datetime
     unit         TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL
 );

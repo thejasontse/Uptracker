@@ -380,6 +380,7 @@ async function boot() {
   });
 
   initTableSort();
+  initCollapse();
   initDock();
   // Mobile: the dock is an overlay, collapsed by default on initial load. It
   // pops open only when a *new* single-node selection arrives (a tap on the

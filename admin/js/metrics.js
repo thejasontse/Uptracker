@@ -98,7 +98,7 @@ function metricCard(m, i) {
     <div class="row" style="align-items:flex-start">
       <div style="flex:2"><label class="f">Name</label><input data-mi="${i}" data-field="name" value="${esc(m.name)}" placeholder="name"></div>
       <div style="flex:3"><label class="f">Regex</label><input data-mi="${i}" data-field="regex" value="${esc(m.regex)}" placeholder="regex"></div>
-      <div style="width:80px"><label class="f">Cast</label><select data-mi="${i}" data-field="cast">${['auto', 'int', 'float', 'str', 'bool'].map((c) => `<option ${m.cast === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div style="width:80px"><label class="f">Cast</label><select data-mi="${i}" data-field="cast">${['auto', 'int', 'float', 'str', 'bool', 'datetime'].map((c) => `<option ${m.cast === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
       <div style="width:70px"><label class="f">Unit</label><input data-mi="${i}" data-field="unit" value="${esc(m.unit)}" placeholder="unit"></div>
     </div>
     ${testLine}

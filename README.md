@@ -16,9 +16,14 @@ editable in the admin editor (and shown, read-only, on the dashboard).
   for long-running on-demand scripts. Datasets can also be **hidden** from the
   dashboard (see Deployment paths).
 - **Metric** — a named variable extracted from the dataset output via a regex
-  capture group, with a type cast.
+  capture group, with a type cast (`auto`/`int`/`float`/`str`/`bool`/`datetime`).
+  A `datetime` cast parses timestamps (ISO 8601 and common formats) to epoch
+  seconds so rules compare them chronologically.
 - **Rule** — maps a metric value to a status level (`>`, `<`, `contains`,
-  `missing`, …). The worst matching status wins.
+  `missing`, …). The worst matching status wins. For `datetime` metrics, rule
+  values accept absolute datetimes, the literal `now`, and relative offsets
+  like `-1d` / `+2h` / `30m` (a bare offset means "in the past", so `lt -1d`
+  matches timestamps older than a day).
 - **Status** — fixed levels (good / warning / critical / unknown). A node's
   status is the worst across its visible, scheduled datasets.
 - **Alert** — optional per-metric email when a non-default status is reached.

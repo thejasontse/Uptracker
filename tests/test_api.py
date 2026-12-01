@@ -64,6 +64,26 @@ def test_dataset_crud_and_collection(client):
     assert node["status"]["name"] == "unknown"
 
 
+def test_metric_datetime_cast_roundtrip(client):
+    _mk_node(client)
+    ds = client.post("/api/nodes/n1/datasets", json={
+        "name": "boot", "method": "bash", "script": "echo boot=2026-01-02 03:04:05"}).json()
+    m = client.post(f"/api/datasets/{ds['id']}/metrics", json={
+        "name": "boot", "regex": r"boot=(.+)", "group_index": 1, "cast": "datetime"}).json()
+    levels = client.get("/api/status-levels").json()["status_levels"]
+    warning = next(l for l in levels if l["name"] == "warning")
+    # Old boot time -> warning via a datetime rule value.
+    client.post(f"/api/metrics/{m['id']}/rules", json={
+        "op": "lt", "value": "2026-06-01 00:00:00", "status_level_id": warning["id"]})
+
+    res = client.post(f"/api/datasets/{ds['id']}/run").json()
+    assert res["ok"] and res["metrics"][0]["num"] is not None
+    assert res["metrics"][0]["status"] == "warning"
+    snap = client.get("/api/snapshot").json()
+    val = snap["nodes"][0]["datasets"][0]["metrics"][0]["value"]
+    assert val["txt"] == "2026-01-02 03:04:05"
+
+
 def test_rule_triggers_critical_status(client):
     _mk_node(client)
     ds = client.post("/api/nodes/n1/datasets", json={

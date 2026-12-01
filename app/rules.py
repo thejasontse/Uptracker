@@ -21,10 +21,11 @@ in sync when changing operator semantics or error wording.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .parser import ParsedValue
+from .parser import ParsedValue, parse_datetime
 
 # Operators that do not require a comparison value.
 _NO_VALUE_OPS = {"missing", "present"}
@@ -87,19 +88,93 @@ def _leading_num(text: str) -> float | None:
         return None
 
 
+# Relative datetime offsets: "-1d", "+2h", "30m", "now". The sign is optional;
+# a bare offset means "in the past" (subtract), matching how uptime/last-seen
+# rules are phrased ("older than 1 day"). Unit letters: s/m/h/d/w.
+_RELATIVE_RE = re.compile(r"^([+-]?)(\d+(?:\.\d+)?)\s*([smhdw])$")
+
+# A datetime that already carries a time component (so a space-separated date
+# and time is one value, not two range parts).
+_HAS_TIME = re.compile(r"\d[ T]\d{2}:\d{2}")
+
+
+def _split_range_parts(rv: str) -> list[str]:
+    """Split a ``between`` rule value into exactly two bound strings.
+
+    First tries any run of commas/whitespace (the classic "min, max" spelling);
+    when that yields more than two parts but the pieces re-join into two values
+    at comma boundaries or before time components ("2019-01-01 00:00:00,-1d"),
+    re-assemble them so datetime bounds with spaces work too."""
+    raw = (rv or "").strip()
+    parts = [p for p in re.split(r"[,\s]+", raw) if p]
+    if len(parts) == 2:
+        return parts
+    if len(parts) < 2:
+        return parts
+    # Re-join greedily: start a new part at each comma, or when the current
+    # part already has a time component and the next token isn't one.
+    out: list[str] = []
+    for p in parts:
+        if not out:
+            out.append(p)
+            continue
+        prev = out[-1]
+        comma = re.search(r",\s*$", prev)
+        if comma and _HAS_TIME.search(prev[:comma.start()]):
+            out[-1] = prev[:comma.start()]
+            out.append(p)
+        elif _HAS_TIME.search(prev) and not _HAS_TIME.search(p):
+            out.append(p)
+        else:
+            out[-1] = f"{prev} {p}"
+    return out
+
+
+def parse_rule_datetime(text: str) -> float | None:
+    """Parse a rule comparison value as epoch seconds, or None.
+
+    Accepts absolute datetimes (see :func:`parse_datetime`), the literal
+    ``now``, and relative offsets like ``-1d`` / ``+2h`` / ``30m`` resolved
+    against the current time. A bare offset is treated as being in the past,
+    so ``lt -1d`` matches timestamps older than a day ago."""
+    s = (text or "").strip()
+    if not s:
+        return None
+    if s.lower() == "now":
+        return time.time()
+    m = _RELATIVE_RE.match(s)
+    if m:
+        sign, amount, unit = m.group(1), float(m.group(2)), m.group(3)
+        seconds = amount * {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+        # "+" means future; "-" and bare mean past.
+        return time.time() + (seconds if sign == "+" else -seconds)
+    return parse_datetime(s)
+
+
 def _coerce(value: ParsedValue, compare: str) -> tuple[float | None, str, float | None]:
     """Return (num, text, compare_num) for a comparison.
 
     When the metric value has no parsed number (e.g. cast ``str``, or a regex
     that captured "5%" so auto-cast failed), fall back to its leading numeric
-    prefix so gt/lt/gte/lte/between still evaluate percentage-style text."""
+    prefix so gt/lt/gte/lte/between still evaluate percentage-style text.
+
+    Datetime rule values (absolute strings, ``now``, or relative offsets like
+    ``-1d``) resolve to epoch seconds; they only apply when the metric value
+    itself parsed as a number (a ``datetime`` cast stores epoch seconds in
+    ``num``), so plain numeric metrics never see offset arithmetic."""
     text = value.txt if value.txt is not None else (value.raw or "")
     num = value.num if value.num is not None else _leading_num(text)
     compare_num: float | None
     try:
         compare_num = float(compare)
     except (TypeError, ValueError):
-        compare_num = None
+        # Not a plain number — try datetime forms (absolute or relative). Only
+        # meaningful when the metric side has a numeric value; otherwise a
+        # text metric would silently compare against epoch seconds.
+        if num is not None:
+            compare_num = parse_rule_datetime(compare)
+        else:
+            compare_num = None
     return num, text, compare_num
 
 
@@ -182,6 +257,14 @@ def _op_is_not(num, text, cnum, rv):
 def _op_between(num, text, cnum, rv):
     lo, hi = _parse_range(rv)
     if lo is None or hi is None:
+        # Not a numeric pair — try datetime bounds ("2026-01-01, -1d").
+        parts = _split_range_parts(rv)
+        if len(parts) == 2:
+            dlo, dhi = parse_rule_datetime(parts[0]), parse_rule_datetime(parts[1])
+            if dlo is not None and dhi is not None:
+                if num is None:
+                    return False, f"value '{text}' is not numeric"
+                return dlo <= num <= dhi, None
         return False, "expected two numbers 'min, max'"
     if num is None:
         return False, f"value '{text}' is not numeric"
@@ -221,7 +304,7 @@ def compare(op: str, rule_value: str, value: ParsedValue) -> tuple[bool, str | N
         return False, f"unknown operator '{op}'"
     num, text, cnum = _coerce(value, rule_value)
     if op in _NUMERIC_RULE_OPS and cnum is None:
-        return False, f"rule value '{rule_value}' is not numeric"
+        return False, f"rule value '{rule_value}' is not numeric or a datetime"
     if op in _NUMERIC_RULE_OPS and num is None:
         return False, f"value '{text}' is not numeric"
     return handler(num, text, cnum, rule_value)
