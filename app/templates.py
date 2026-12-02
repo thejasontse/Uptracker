@@ -129,20 +129,28 @@ def render_params(text: str, values: dict) -> str:
 
 
 def strip_self_referential(values: dict) -> dict:
-    """Drop entries whose value is the bracketed token naming themselves.
+    """Drop node-derived entries whose value is the bracketed token naming themselves.
 
     A saved value like ``{"label": "[label]"}`` — usually created by typing a
     token into a parameter field and saving — would shadow the node-derived
     value with the literal text ``[label]``, so the resolved script still
     contains ``[label]`` (e.g. ``ping [label]`` failing on Windows). Such an
     entry can never substitute anything useful, so it is ignored and any real
-    value for that key (typically the node's own field) wins."""
+    value for that key (typically the node's own field) wins.
+
+    Custom tokens are *not* stripped: a self-referential custom entry like
+    ``{"Target": "[Target]"}`` is the deliberate literal default meaning "this
+    bracket was never meant as a parameter" (awk/bash idioms), and resolving it
+    to the literal token is exactly what the user asked for."""
 
     def _self_ref(k: object, v: object) -> bool:
         if v is None:
             return False
+        key = str(k).strip().lower()
+        if key not in KNOWN_PARAM_KEYS:
+            return False
         m = _PARAM.fullmatch(str(v).strip())
-        return bool(m and m.group(1).strip().lower() == str(k).strip().lower())
+        return bool(m and m.group(1).strip().lower() == key)
 
     return {k: v for k, v in (values or {}).items() if not _self_ref(k, v)}
 

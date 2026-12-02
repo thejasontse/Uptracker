@@ -1112,6 +1112,33 @@ def test_test_run_self_referential_param_value_uses_node(client):
     assert res["parsed"][0]["txt"] == "web01"
 
 
+def test_custom_literal_param_value_keeps_brackets(client):
+    # A custom token whose saved value is its own literal ("[Target]") is the
+    # deliberate "not a parameter, keep the brackets" default: collection must
+    # resolve it to the literal text, not drop or blank it.
+    _mk_node(client, node_id="n1", label="web01")
+    ds = client.post("/api/nodes/n1/datasets", json={
+        "name": "awkish", "method": "bash", "script": "echo awk '{print $1}' [Target]",
+        "param_values": {"Target": "[Target]"}}).json()
+    m = client.post(f"/api/datasets/{ds['id']}/metrics", json={
+        "name": "tgt", "regex": r"print \$1\) (\S+)", "cast": "text"}).json()
+    res = client.post(f"/api/datasets/{ds['id']}/run").json()
+    assert res["ok"]
+    assert "[Target]" in res["raw"]
+
+
+def test_test_run_custom_literal_param_keeps_brackets(client):
+    # Same on the dry-run path used by the Metrics/Rules dock pages.
+    _mk_node(client, node_id="n1", label="web01")
+    res = client.post("/api/test/run", json={
+        "method": "bash", "script": "echo awk '{print $1}' [Target]", "node_id": "n1",
+        "param_values": {"Target": "[Target]"},
+        "metrics": [{"name": "tgt", "regex": r"print \$1\) (\S+)", "group_index": 1, "cast": "str"}],
+    }).json()
+    assert res["ok"]
+    assert "[Target]" in res["raw"]
+
+
 # --- Stale node-derived param shadowing ------------------------------------
 # The admin used to persist the node-derived [Param] fields into a dataset's
 # param_values. A saved copy then shadowed the live node value, so after a node

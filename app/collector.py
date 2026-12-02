@@ -98,9 +98,10 @@ def _param_values(conn: sqlite3.Connection, ds, node=None) -> dict[str, str]:
     if isinstance(saved, dict):
         # ``render_params`` looks tokens up by lower-cased name, so store the
         # saved overrides under a lower-cased key too (known_params already is).
-        # Self-referential entries (a value equal to its own ``[Token]``, e.g.
-        # {"label": "[label]"}) are dropped: they would shadow the node-derived
-        # value with the literal token, leaving e.g. "ping [label]" unresolved.
+        # Node-derived self-references ({"label": "[label]"}) are dropped: they
+        # would shadow the live node value with the literal token. Custom
+        # self-references ({"Target": "[Target]"}) are kept — that is the
+        # deliberate "keep the brackets" default for non-parameter idioms.
         # Node-derived keys are never persisted anymore (the admin strips them
         # and a migration cleans old rows), so a saved custom override of the
         # same name is intentional and wins; a stale duplicate cannot occur.

@@ -402,6 +402,17 @@ def test_render_params_is_case_insensitive_and_leaves_unknown():
     assert templates.render_params(r"time=([0-9.]+)", {"a-z": "X"}) == r"time=([0-9.]+)"
 
 
+def test_strip_self_referential_keeps_custom_literal_default():
+    # A custom self-reference is the deliberate "keep the brackets" default and
+    # must survive; a node-derived one would shadow the live node value and is
+    # dropped so the node field wins.
+    vals = {"Target": "[Target]", "label": "[label]", "Host": "10.0.0.5"}
+    kept = templates.strip_self_referential(vals)
+    assert kept["Target"] == "[Target]"
+    assert kept["Host"] == "10.0.0.5"
+    assert "label" not in kept
+
+
 def test_apply_template_friendly_label_aliases(data_dir):
     from app import db
     db.init_db()

@@ -65,7 +65,9 @@ export function paramValueMap(node, paramValues) {
 // a snapshot would shadow the current node value once the node is renamed or
 // its network path changes (e.g. a stale "label" making `ping [label]` target
 // an old name). Only genuine custom tokens ([Host], [Threshold], …) are stored.
-// Blank values are dropped.
+// Blank values are dropped; a value equal to its own token ("[Target]" for
+// [Target]) is kept — it is the literal default meaning "not a real parameter,
+// keep the brackets" (e.g. awk/bash brackets typed into a script).
 export function customParamValues(names, paramValues) {
   const out = {};
   for (const name of names || []) {
@@ -100,8 +102,11 @@ export function renderMustaches(text, node) {
 }
 
 // Render one input per [Param] token found in *names* into *fieldsHost*,
-// toggling *boxHost* visible. Node-field params are prefilled; the rest start
-// empty. *paramValues* is mutated live as the user types.
+// toggling *boxHost* visible. Node-field params are prefilled from the node;
+// custom tokens default to their literal "[Name]" text — the value that keeps
+// the brackets verbatim in the script when the token was never meant as a
+// parameter (awk/bash brackets). The user overwrites it only for real params.
+// *paramValues* is mutated live as the user types.
 export function paintParamFields(boxHost, fieldsHost, names, node, paramValues) {
   if (!boxHost || !fieldsHost) return;
   if (!names.length) { boxHost.hidden = true; fieldsHost.innerHTML = ''; return; }
@@ -110,9 +115,11 @@ export function paintParamFields(boxHost, fieldsHost, names, node, paramValues) 
   fieldsHost.innerHTML = names.map((name) => {
     const key = name.toLowerCase();
     const isKnown = key in known;
-    const val = paramValues[name] !== undefined ? paramValues[name] : (isKnown ? String(known[key] ?? '') : '');
+    const val = paramValues[name] !== undefined
+      ? paramValues[name]
+      : (isKnown ? String(known[key] ?? '') : `[${name}]`);
     return `<div class="row"><div style="flex:1"><label class="f">${esc(name)}${isKnown ? ' <span class="muted">(from node)</span>' : ''}</label>
-      <input data-param="${esc(name)}" value="${esc(val)}" placeholder="${isKnown ? '' : 'value for [' + esc(name) + ']'}"></div></div>`;
+      <input data-param="${esc(name)}" value="${esc(val)}" placeholder="${isKnown ? '' : 'leave as [' + esc(name) + '] if not a parameter'}"></div></div>`;
   }).join('');
   fieldsHost.querySelectorAll('[data-param]').forEach((el) => {
     el.oninput = () => { paramValues[el.dataset.param] = el.value; el.style.borderColor = ''; };
@@ -195,8 +202,14 @@ export function attachParamAutocomplete(field, onPick) {
 // The [Param] names in *names* that have no non-blank value in the merged map
 // (node-derived + user-entered). Returns [] when every token is filled. Used by
 // the Metrics and Rules dry-runs so an empty value can't silently resolve to a
-// blank/literal token — mirrors editor.js validateParams().
+// blank/literal token — mirrors editor.js validateParams(). A custom token whose
+// value is its own literal ("[Target]" for [Target]) counts as filled: it is the
+// deliberate "keep the brackets" default, not a missing value.
 export function missingParams(names, node, paramValues) {
   const values = paramValueMap(node, paramValues);
-  return names.filter((n) => !String(values[n.toLowerCase()] ?? '').trim());
+  return names.filter((n) => {
+    const v = String(values[n.toLowerCase()] ?? '');
+    if (v.trim() && v.trim() === `[${n}]`) return false;
+    return !v.trim();
+  });
 }

@@ -281,12 +281,19 @@ function collectDraft() {
 // local dry-runs) or null when any are blank — in which case the offending
 // inputs are flagged and nothing is saved. The stored data keeps the raw tokens;
 // only Test run resolves them locally, and the backend resolves at collection.
+// A custom token whose value is its own literal ("[Target]" for [Target]) counts
+// as filled: it is the deliberate "keep the brackets" default for brackets that
+// were never meant as parameters (awk/bash idioms).
 function validateParams() {
   collectDraft();
   const paramNames = draftParamNames();
   if (!paramNames.length) return {};
   const values = paramValueMap(editorNode, paramValues);
-  const missing = paramNames.filter((n) => !String(values[n.toLowerCase()] ?? '').trim());
+  const missing = paramNames.filter((n) => {
+    const v = String(values[n.toLowerCase()] ?? '');
+    if (v.trim() && v.trim() === `[${n}]`) return false;
+    return !v.trim();
+  });
   if (missing.length) {
     toast('Fill parameter' + (missing.length > 1 ? 's' : '') + ': ' + missing.join(', '), 'error');
     document.querySelectorAll('#tplParamFields [data-param]').forEach((el) => {
