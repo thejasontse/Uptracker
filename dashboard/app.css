@@ -166,11 +166,12 @@ pre.out {
 }
 #tableResizer:hover, #tableResizer:active { background: var(--ng-port-in); opacity: .5; }
 #tableWrap.collapsed #tableResizer, #tableWrap.maximized #tableResizer { display: none; }
-/* Collapsed: only the query bar remains (it holds the expand control). */
-#tableWrap.collapsed { height: auto; }
+/* Collapsed: only the query bar remains (it holds the expand control).
+   !important so a drag-resize inline height can't keep the footer tall. */
+#tableWrap.collapsed { height: auto !important; }
 #tableWrap.collapsed .tableScroll { display: none; }
 /* Maximized: the table fills the screen; main (canvas + dock) shrinks away. */
-#tableWrap.maximized { flex: 1; height: auto; }
+#tableWrap.maximized { flex: 1; height: auto !important; }
 main.table-max { flex: none; height: 0; overflow: hidden; }
 /* Views bar (dashboard only): pick a saved query, plus table collapse/maximize. */
 .query-bar {
@@ -276,7 +277,7 @@ main.table-max { flex: none; height: 0; overflow: hidden; }
 --------------------------------------------------------------------------- */
 @media (max-width: 768px) {
   /* Full-screen table view: the query bar stays on top, rows fill the rest. */
-  #tableWrap.maximized { height: auto; }
+  #tableWrap.maximized { height: auto !important; }
 
   /* The dock overlays the canvas instead of taking a column beside it. */
   #dock {

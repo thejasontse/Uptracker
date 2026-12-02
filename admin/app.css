@@ -244,11 +244,12 @@ pre.out {
 }
 #tableResizer:hover, #tableResizer:active { background: var(--ng-port-in); opacity: .5; }
 #tableWrap.collapsed #tableResizer, #tableWrap.maximized #tableResizer { display: none; }
-/* Collapsed: only the query bar remains (it holds the expand control). */
-#tableWrap.collapsed { height: auto; }
+/* Collapsed: only the query bar remains (it holds the expand control).
+   !important so a drag-resize inline height can't keep the footer tall. */
+#tableWrap.collapsed { height: auto !important; }
 #tableWrap.collapsed .tableScroll { display: none; }
 /* Maximized: the table fills the screen; main (canvas + dock) shrinks away. */
-#tableWrap.maximized { flex: 1; height: auto; }
+#tableWrap.maximized { flex: 1; height: auto !important; }
 main.table-max { flex: none; height: 0; overflow: hidden; }
 /* Query bar (admin only): ad-hoc SQL + saved "Views". */
 .query-bar {

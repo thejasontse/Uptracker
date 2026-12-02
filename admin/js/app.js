@@ -83,7 +83,8 @@ function initTableSort() {
     if (!th) return;
     const col = th.dataset.col;
     if (col !== sortCol) { sortCol = col; sortDir = 1; }
-    else sortDir = sortDir === 1 ? -1 : 0;
+    else if (sortDir === 1) sortDir = -1;
+    else { sortCol = null; sortDir = 0; }
     renderTable();
   });
 }
