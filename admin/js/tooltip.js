@@ -75,6 +75,7 @@ export function initTooltip() {
   // (they are separated by a small gap) without dismissing it.
   const scheduleHide = () => {
     cancelHide();
+    current = null; // allow re-entering the same cell to re-show during the grace period
     hideTimer = setTimeout(closeNow, HIDE_DELAY);
   };
 
@@ -103,6 +104,10 @@ export function initTooltip() {
     if (!e.target.closest?.(`#${TIP_ID}`)) closeNow();
   }, true);
   // Scrolling or resizing detaches the anchor from the box — drop it.
-  document.addEventListener('scroll', closeNow, true);
+  // Scrolling inside the tooltip itself (it has its own scrollbar) must not close it.
+  document.addEventListener('scroll', (e) => {
+    if (e.target?.closest?.(`#${TIP_ID}`)) return;
+    closeNow();
+  }, true);
   window.addEventListener('resize', closeNow);
 }
