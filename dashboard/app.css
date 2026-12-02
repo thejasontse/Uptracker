@@ -115,6 +115,12 @@ button.danger { color: var(--ng-danger); }
 button.danger:hover { background: #e0404022; }
 button.small { padding: 2px 7px; font-size: 11px; }
 button:disabled { opacity: .5; cursor: default; }
+/* Solid grey action buttons: white text on a neutral fill, with a dark-theme
+   variant so text stays readable. */
+button.solid-grey { background: #6e6e76; border-color: #6e6e76; color: #fff; }
+button.solid-grey:hover { filter: brightness(1.12); background: #6e6e76; }
+.dark button.solid-grey { background: #55555f; border-color: #55555f; }
+.dark button.solid-grey:hover { background: #55555f; }
 .toggle { font-size: 11px; color: var(--ng-muted); display: inline-flex; gap: 4px; align-items: center; }
 
 .card { border: 1px solid var(--ng-node-border); border-radius: 6px; padding: 7px 9px; margin: 7px 0; }
@@ -177,6 +183,12 @@ main.table-max { flex: none; height: 0; overflow: hidden; }
 .query-bar select.q { width: auto; max-width: 240px; }
 .query-bar .q-status { font-size: 10px; color: var(--ng-muted); flex: none; white-space: nowrap; }
 .query-bar .table-tools { margin-left: auto; display: flex; gap: 4px; flex: none; }
+/* Table controls (maximize/collapse): bigger glyphs on a dock-tab-style fill. */
+.table-ctl {
+  width: 26px; height: 22px; padding: 0; font-size: 15px; line-height: 1;
+  background: var(--ng-header-bg); border: 1px solid var(--ng-node-border); color: var(--ng-muted);
+}
+.table-ctl:hover { color: var(--ng-text); background: var(--ng-btn-hover); }
 .tableScroll { flex: 1; min-height: 0; overflow: auto; }
 #nodesTable { width: 100%; border-collapse: collapse; font-size: 11px; }
 #nodesTable thead th {

@@ -269,7 +269,7 @@ function applyDockCollapsed(on) {
     dock.classList.remove('open');
     document.body.classList.remove('dock-open');
   }
-  btn.innerHTML = on ? '&rsaquo;' : '&lsaquo;';
+  btn.innerHTML = on ? '&lsaquo;' : '&rsaquo;';
   btn.title = on ? 'Expand panel' : 'Collapse panel';
   btn.setAttribute('aria-label', btn.title);
 }

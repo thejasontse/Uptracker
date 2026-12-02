@@ -46,7 +46,7 @@ export function renderMetricsView(body, node, ds, navCtx) {
     <p class="muted">Each metric mines the dataset's raw output with a regex capture group.
       Add rules to a metric to turn its value into a status.</p>
     <div class="row"><button id="btnNewMetric" class="small">+ Metric</button>
-      <button id="btnTest" class="small">Test run</button></div>
+      <button id="btnTest" class="small solid-grey">Test run</button></div>
     <div id="metricList"></div>
     <div class="row" style="margin-top:12px">
       <span style="flex:1"></span>

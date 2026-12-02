@@ -110,7 +110,7 @@ export function renderDatasetEditor(body, node, ds, ctx) {
       <div style="flex:1"><label class="f">Credential</label><select id="dsCred"></select></div>
       <div style="flex:1"><label class="f">Secret</label><input id="dsSecret" type="password" placeholder="re-enter to save" autocomplete="new-password"></div>
     </div>
-    <div class="row"><button id="btnTest" class="small">Test run</button></div>
+    <div class="row"><button id="btnTest" class="small solid-grey">Test run</button></div>
     <hr class="sec">
     <div class="row">
       <div style="flex:1"><label class="f">Schedule</label><select id="dsScheduleMode">
