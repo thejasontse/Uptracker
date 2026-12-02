@@ -127,7 +127,11 @@ button:disabled { opacity: .5; cursor: default; }
 .ok { color: #3f9b3f; font-size: 11px; }
 /* Latest metric readings strip in a dataset card (admin panel.js). */
 .readings { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 5px 0 2px; font-size: 11px; }
-.readings .reading { white-space: nowrap; }
+.readings .reading {
+  white-space: nowrap;
+  /* Long outputs clip here; the full text shows in the hover tooltip (js/tooltip.js). */
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis; cursor: default;
+}
 .readings .reading b { font-weight: 700; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; vertical-align: -1px; }
 pre.out {
@@ -191,6 +195,24 @@ main.table-max { flex: none; height: 0; overflow: hidden; }
 #nodesTable tbody tr:hover td:first-child { background: var(--ng-header-bg); }
 /* Sortable headers: click cycles ascending → descending → unsorted. */
 #nodesTable th[data-col] { cursor: pointer; user-select: none; }
+/* Long cell values (metric output, tags) ellipsize; full text in a hover tooltip. */
+.cell-val {
+  display: inline-block; max-width: 220px; vertical-align: bottom;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default;
+}
+
+/* Hover tooltip for truncated text — see js/tooltip.js. Above sticky headers
+   (z-index 2) and the toast (200). */
+#sm-tooltip {
+  position: fixed; z-index: 300;
+  max-width: min(480px, 60vw); max-height: 50vh; overflow: auto;
+  padding: 7px 10px; border-radius: 6px;
+  border: 1px solid var(--ng-node-border);
+  background: var(--ng-node-bg); color: var(--ng-text);
+  box-shadow: 0 4px 16px #00000033;
+  font: 11px/1.5 system-ui, sans-serif;
+  white-space: pre-wrap; word-break: break-word;
+}
 
 /* Node refresh glyph (replaces the editor's +/× buttons — see js/graph.js).
    Prefixed with .ng-header so it outranks the vendor's `.ng-header .ng-btn`

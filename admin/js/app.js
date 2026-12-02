@@ -5,6 +5,7 @@ import { initGraph, loadGraph, paintStatuses, setOnFlushed, flushNow } from './g
 import { initPanel } from './panel.js';
 import { attachQueryAutocomplete } from './query.js';
 import { toast, esc, RULE_STATUSES } from './util.js';
+import { initTooltip, tipCell } from './tooltip.js';
 
 // Last query-bar result ({ columns, rows }) or null. When set, the bottom table
 // shows exactly what the query returned instead of the default node grid.
@@ -68,7 +69,7 @@ function renderQueryResults(thead, tbody) {
     return;
   }
   tbody.innerHTML = out.map((r) => '<tr>' + columns.map((c) =>
-    `<td>${esc(r[c] ?? '')}</td>`).join('') + '</tr>').join('');
+    `<td>${tipCell(r[c] ?? '', esc)}</td>`).join('') + '</tr>').join('');
 }
 
 function initTableSort() {
@@ -156,13 +157,15 @@ function renderTable() {
       const v = m.value;
       const text = `${v.txt ?? v.num ?? ''}${v.txt == null && v.num == null ? '—' : ''}${esc(m.unit || '')}`;
       // Rule-assigned statuses color the value text; unknown keeps the default.
+      // Long outputs ellipsize and reveal in a hover tooltip (js/tooltip.js).
+      const cell = tipCell(text, esc);
       return RULE_STATUSES.has(v.status)
-        ? `<td style="color:${esc(v.status_color)}">${text}</td>`
-        : `<td>${text}</td>`;
+        ? `<td style="color:${esc(v.status_color)}">${cell}</td>`
+        : `<td>${cell}</td>`;
     }).join('');
     return '<tr>' +
       `<td>${esc(n.label)}</td>` +
-      `<td>${esc(n.tags || '')}</td>` +
+      `<td>${tipCell(n.tags || '', esc)}</td>` +
       `<td><span class="dot" style="background:${esc(n.status.color)}"></span> ${esc(n.status.name)}</td>` + cells +
       '</tr>';
   }).join('');
@@ -361,6 +364,7 @@ async function boot() {
   initPanel();
   initQueryBar();
   initTableSort();
+  initTooltip();
   initCollapse();
   refreshSavedQueries();
   showColumnsHint();

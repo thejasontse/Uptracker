@@ -1,0 +1,83 @@
+// Shared hover tooltip for truncated text (table cells, card readings).
+// Any element with data-tip shows its full text in a floating box on hover.
+// Delegation lives on `document`, so innerHTML repaints never need re-binding.
+
+const TIP_ID = 'sm-tooltip';
+
+// Longest text that still fits without needing a hover; shorter values skip
+// the tooltip entirely so ordinary cells stay quiet.
+export const TIP_THRESHOLD = 40;
+
+// Wrap *text* for table-cell rendering: ellipsized via .cell-val, with the
+// full value attached as data-tip when it is long enough to be clipped.
+// *esc* is the caller's HTML-escape helper (each app defines its own).
+export function tipCell(text, esc) {
+  const s = String(text ?? '');
+  if (s.length > TIP_THRESHOLD || /[\r\n]/.test(s)) {
+    return `<span class="cell-val" data-tip="${esc(s)}">${esc(s)}</span>`;
+  }
+  return esc(s);
+}
+
+function ensureTip() {
+  let el = document.getElementById(TIP_ID);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = TIP_ID;
+    el.hidden = true;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function show(target) {
+  const el = ensureTip();
+  el.textContent = target.dataset.tip ?? '';
+  el.hidden = false;
+  void el.offsetWidth; // force layout so the box has real dimensions to measure
+  // Anchor below-right of the target, flipping near the viewport edges so the
+  // box stays fully visible (the table scrolls under a sticky header, and the
+  // dock hugs the right edge).
+  const r = target.getBoundingClientRect();
+  const gap = 6;
+  const maxW = Math.min(480, window.innerWidth * 0.6);
+  el.style.maxWidth = `${maxW}px`;
+  let x = r.left;
+  let y = r.bottom + gap;
+  const box = el.getBoundingClientRect();
+  if (x + box.width > window.innerWidth - 8) x = Math.max(8, window.innerWidth - box.width - 8);
+  if (y + box.height > window.innerHeight - 8) {
+    y = r.top - box.height - gap;
+    if (y < 8) y = 8;
+  }
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+}
+
+function hide() {
+  const el = document.getElementById(TIP_ID);
+  if (el) el.hidden = true;
+}
+
+export function initTooltip() {
+  // mouseover/mouseout bubble, so one pair of listeners covers every [data-tip]
+  // element present or future. Re-entering the same element is a no-op.
+  let current = null;
+  document.addEventListener('mouseover', (e) => {
+    const t = e.target.closest?.('[data-tip]');
+    if (!t || t === current) return;
+    current = t;
+    show(t);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const t = e.target.closest?.('[data-tip]');
+    if (!t || t !== current) return;
+    // Ignore moves within the same element (child text nodes, inner spans).
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    current = null;
+    hide();
+  });
+  // Scrolling or resizing detaches the anchor from the box — drop it.
+  document.addEventListener('scroll', () => { current = null; hide(); }, true);
+  window.addEventListener('resize', () => { current = null; hide(); });
+}

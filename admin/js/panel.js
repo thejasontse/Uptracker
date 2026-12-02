@@ -158,7 +158,7 @@ function datasetCard(d) {
       const num = v.num != null ? `${v.num}${v.unit ? esc(m.unit) : ''}` : '';
       const shown = v.txt != null && v.txt !== '' ? v.txt : num;
       if (shown === '' || shown == null) return '';
-      return `<span class="reading" style="color:${esc(v.status_color || '#888')}" title="${esc(m.name)}: ${esc(shown)}">${esc(m.name)} <b>${esc(shown)}</b></span>`;
+      return `<span class="reading" style="color:${esc(v.status_color || '#888')}" data-tip="${esc(m.name)}: ${esc(shown)}">${esc(m.name)} <b>${esc(shown)}</b></span>`;
     })
     .filter(Boolean)
     .join('');
