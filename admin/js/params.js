@@ -101,25 +101,40 @@ export function renderMustaches(text, node) {
   });
 }
 
+// The effective value for one [Param] token: the user-entered value if present,
+// else the node's field for known keys, else the literal "[Name]" — the default
+// meaning "not a real parameter, keep the brackets" (awk/bash idioms). Shared by
+// paintParamFields (input seed), validateParams, and missingParams so all three
+// agree on what counts as filled.
+export function paramDefault(name, node, paramValues) {
+  if (paramValues && paramValues[name] !== undefined) return paramValues[name];
+  const key = String(name).toLowerCase();
+  if (node && KNOWN_PARAM_KEYS.has(key)) {
+    const known = knownParams(node);
+    return String(known[key] ?? '');
+  }
+  return `[${name}]`;
+}
+
 // Render one input per [Param] token found in *names* into *fieldsHost*,
 // toggling *boxHost* visible. Node-field params are prefilled from the node;
 // custom tokens default to their literal "[Name]" text — the value that keeps
 // the brackets verbatim in the script when the token was never meant as a
-// parameter (awk/bash brackets). The user overwrites it only for real params.
-// *paramValues* is mutated live as the user types.
+// parameter (awk/bash brackets). The seed is written into *paramValues* too, so
+// validation and saving see it even if the user never types in the field.
 export function paintParamFields(boxHost, fieldsHost, names, node, paramValues) {
   if (!boxHost || !fieldsHost) return;
   if (!names.length) { boxHost.hidden = true; fieldsHost.innerHTML = ''; return; }
   boxHost.hidden = false;
-  const known = knownParams(node);
-  fieldsHost.innerHTML = names.map((name) => {
-    const key = name.toLowerCase();
-    const isKnown = key in known;
-    const val = paramValues[name] !== undefined
-      ? paramValues[name]
-      : (isKnown ? String(known[key] ?? '') : `[${name}]`);
+  const vals = names.map((name) => {
+    const val = paramDefault(name, node, paramValues);
+    if (paramValues && paramValues[name] === undefined) paramValues[name] = val;
+    return val;
+  });
+  fieldsHost.innerHTML = names.map((name, i) => {
+    const isKnown = KNOWN_PARAM_KEYS.has(name.toLowerCase());
     return `<div class="row"><div style="flex:1"><label class="f">${esc(name)}${isKnown ? ' <span class="muted">(from node)</span>' : ''}</label>
-      <input data-param="${esc(name)}" value="${esc(val)}" placeholder="${isKnown ? '' : 'leave as [' + esc(name) + '] if not a parameter'}"></div></div>`;
+      <input data-param="${esc(name)}" value="${esc(vals[i])}" placeholder="${isKnown ? '' : 'leave as [' + esc(name) + '] if not a parameter'}"></div></div>`;
   }).join('');
   fieldsHost.querySelectorAll('[data-param]').forEach((el) => {
     el.oninput = () => { paramValues[el.dataset.param] = el.value; el.style.borderColor = ''; };
@@ -199,17 +214,10 @@ export function attachParamAutocomplete(field, onPick) {
   });
 }
 
-// The [Param] names in *names* that have no non-blank value in the merged map
-// (node-derived + user-entered). Returns [] when every token is filled. Used by
-// the Metrics and Rules dry-runs so an empty value can't silently resolve to a
-// blank/literal token — mirrors editor.js validateParams(). A custom token whose
-// value is its own literal ("[Target]" for [Target]) counts as filled: it is the
-// deliberate "keep the brackets" default, not a missing value.
+// The [Param] names in *names* that have no non-blank value (user-entered, or
+// the node field / literal default via paramDefault). Returns [] when every
+// token is filled. Used by the Metrics and Rules dry-runs so an empty value
+// can't silently resolve to a blank token — mirrors editor.js validateParams().
 export function missingParams(names, node, paramValues) {
-  const values = paramValueMap(node, paramValues);
-  return names.filter((n) => {
-    const v = String(values[n.toLowerCase()] ?? '');
-    if (v.trim() && v.trim() === `[${n}]`) return false;
-    return !v.trim();
-  });
+  return (names || []).filter((n) => !String(paramDefault(n, node, paramValues)).trim());
 }

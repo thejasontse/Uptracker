@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { state } from './state.js';
 import { breadcrumb, esc, toast } from './util.js';
 import {
-  scanParams, paramValueMap, renderMustaches, customParamValues,
+  scanParams, paramValueMap, paramDefault, renderMustaches, customParamValues,
   paintParamFields, attachParamAutocomplete,
 } from './params.js';
 import { showTestResult } from './dockTerminal.js';
@@ -289,11 +289,7 @@ function validateParams() {
   const paramNames = draftParamNames();
   if (!paramNames.length) return {};
   const values = paramValueMap(editorNode, paramValues);
-  const missing = paramNames.filter((n) => {
-    const v = String(values[n.toLowerCase()] ?? '');
-    if (v.trim() && v.trim() === `[${n}]`) return false;
-    return !v.trim();
-  });
+  const missing = paramNames.filter((n) => !String(paramDefault(n, editorNode, paramValues)).trim());
   if (missing.length) {
     toast('Fill parameter' + (missing.length > 1 ? 's' : '') + ': ' + missing.join(', '), 'error');
     document.querySelectorAll('#tplParamFields [data-param]').forEach((el) => {
