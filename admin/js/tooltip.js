@@ -1,8 +1,12 @@
 // Shared hover tooltip for truncated text (table cells, card readings).
 // Any element with data-tip shows its full text in a floating box on hover.
 // Delegation lives on `document`, so innerHTML repaints never need re-binding.
+// The box stays open while the mouse is over either the cell or the box itself
+// (so long values can be scrolled / text selected), and closes when the mouse
+// leaves both, clicks elsewhere, or scrolls.
 
 const TIP_ID = 'sm-tooltip';
+const HIDE_DELAY = 150; // ms grace to let the mouse cross from cell into box
 
 // Longest text that still fits without needing a hover; shorter values skip
 // the tooltip entirely so ordinary cells stay quiet.
@@ -63,21 +67,42 @@ export function initTooltip() {
   // mouseover/mouseout bubble, so one pair of listeners covers every [data-tip]
   // element present or future. Re-entering the same element is a no-op.
   let current = null;
+  let hideTimer = null;
+
+  const cancelHide = () => { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } };
+  const closeNow = () => { cancelHide(); current = null; hide(); };
+  // Delay the hide so the mouse can travel from the cell into the tooltip box
+  // (they are separated by a small gap) without dismissing it.
+  const scheduleHide = () => {
+    cancelHide();
+    hideTimer = setTimeout(closeNow, HIDE_DELAY);
+  };
+
   document.addEventListener('mouseover', (e) => {
+    if (e.target.closest?.(`#${TIP_ID}`)) { cancelHide(); return; } // hovering the box keeps it open
     const t = e.target.closest?.('[data-tip]');
     if (!t || t === current) return;
+    cancelHide();
     current = t;
     show(t);
   });
   document.addEventListener('mouseout', (e) => {
+    if (e.target.closest?.(`#${TIP_ID}`)) {
+      if (!e.relatedTarget || !e.relatedTarget.closest?.(`#${TIP_ID}`)) scheduleHide();
+      return;
+    }
     const t = e.target.closest?.('[data-tip]');
     if (!t || t !== current) return;
     // Ignore moves within the same element (child text nodes, inner spans).
     if (e.relatedTarget && t.contains(e.relatedTarget)) return;
-    current = null;
-    hide();
+    if (e.relatedTarget && e.relatedTarget.closest?.(`#${TIP_ID}`)) return; // moving into the box
+    scheduleHide();
   });
+  // Clicking outside the tooltip closes it immediately; clicks inside don't.
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest?.(`#${TIP_ID}`)) closeNow();
+  }, true);
   // Scrolling or resizing detaches the anchor from the box — drop it.
-  document.addEventListener('scroll', () => { current = null; hide(); }, true);
-  window.addEventListener('resize', () => { current = null; hide(); });
+  document.addEventListener('scroll', closeNow, true);
+  window.addEventListener('resize', closeNow);
 }
