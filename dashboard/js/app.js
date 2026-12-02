@@ -12,6 +12,7 @@ import { initDock } from './dock.js';
 import { start as startRouter, navigate, onRoute } from './router.js';
 import { toast } from './util.js';
 import { initTooltip, tipCell } from './tooltip.js';
+import { initTableResize } from './tableResize.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
   (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -385,6 +386,7 @@ async function boot() {
   initTableSort();
   initTooltip();
   initCollapse();
+  initTableResize();
   initDock();
   // Mobile: the dock is an overlay, collapsed by default on initial load. It
   // pops open only when a *new* single-node selection arrives (a tap on the

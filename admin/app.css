@@ -224,11 +224,20 @@ pre.out {
 
 /* Nodes table — scrollable footer listing every node in the database. */
 #tableWrap {
-  height: 180px; flex: none;
+  --table-h: 180px;
+  position: relative;
+  height: var(--table-h); flex: none;
   display: flex; flex-direction: column;
   border-top: 1px solid var(--ng-node-border);
   background: var(--ng-node-bg);
 }
+/* Drag grip along the footer's top edge (see js/tableResize.js). */
+#tableResizer {
+  position: absolute; top: -4px; left: 0; right: 0; height: 8px; z-index: 5;
+  cursor: ns-resize; touch-action: none; background: transparent;
+}
+#tableResizer:hover, #tableResizer:active { background: var(--ng-port-in); opacity: .5; }
+#tableWrap.collapsed #tableResizer, #tableWrap.maximized #tableResizer { display: none; }
 /* Collapsed: only the query bar remains (it holds the expand control). */
 #tableWrap.collapsed { height: auto; }
 #tableWrap.collapsed .tableScroll { display: none; }

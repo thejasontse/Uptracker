@@ -6,6 +6,7 @@ import { initPanel } from './panel.js';
 import { attachQueryAutocomplete } from './query.js';
 import { toast, esc, RULE_STATUSES } from './util.js';
 import { initTooltip, tipCell } from './tooltip.js';
+import { initTableResize } from './tableResize.js';
 
 // Last query-bar result ({ columns, rows }) or null. When set, the bottom table
 // shows exactly what the query returned instead of the default node grid.
@@ -257,6 +258,21 @@ function initQueryBar() {
       runQuery(q.sql);
     }).catch((err) => toast(`Load failed: ${err.message}`, 'error'));
   });
+  document.getElementById('queryDelete')?.addEventListener('click', async () => {
+    const sel = document.getElementById('querySaved');
+    const id = sel.value;
+    if (!id) { toast('Select a saved query to delete first.', 'error'); return; }
+    const name = sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '';
+    if (!confirm(`Delete "${name}"?`)) return;
+    try {
+      await api.deleteSavedQuery(id);
+      clearQuery();
+      await refreshSavedQueries();
+      toast(`Deleted "${name}".`);
+    } catch (e) {
+      toast(`Delete failed: ${e.message}`, 'error');
+    }
+  });
 }
 
 // --- dock / table collapse + table maximize (persisted in localStorage) ---
@@ -366,6 +382,7 @@ async function boot() {
   initTableSort();
   initTooltip();
   initCollapse();
+  initTableResize();
   refreshSavedQueries();
   showColumnsHint();
 
