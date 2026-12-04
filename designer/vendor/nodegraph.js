@@ -80,6 +80,7 @@ export const NG_CSS = `/* nodegraph.css — minimal themeable styles.
   height: 100%;
   display: block;
   cursor: default;
+  touch-action: none; /* let the graph own touch gestures (pan / pinch-zoom) */
 }
 .ng-svg.ng-panning { cursor: grabbing; }
 
@@ -2231,6 +2232,9 @@ export class Renderer {
 
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 4;
+// Pinch sensitivity: scale added per px of finger spread — ~100 px doubles the
+// view at base zoom (linear curve).
+const PINCH_ZOOM_RATE = 0.01;
 
 // Apply an imported graph to the live model (importJSON validates first, so a
 // bad file throws before touching any state).
@@ -2318,6 +2322,23 @@ function setupInteractions(model, renderer, render, history) {
   // Cycle state for overlapping edges: the last click point + the edges that
   // were near it. A repeat click at the same spot advances the selection.
   let lastEdgeCycle = null; // { x, y, ids } | null
+  // Active touch pointers (pointerId → { x, y } in client coords). Two or more
+  // fingers turn into a pinch gesture; see the pointerdown/move/up handlers.
+  const touchPointers = new Map();
+
+  // Initial pinch state from the two most recent touch pointers: their distance
+  // and midpoint (container-relative, matching zoomAt's anchor space) plus the
+  // current camera scale.
+  const pinchStart = () => {
+    const [a, b] = [...touchPointers.values()];
+    const r = svg.getBoundingClientRect();
+    return {
+      dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      cx: (a.x + b.x) / 2 - r.left,
+      cy: (a.y + b.y) / 2 - r.top,
+      scale: view.scale,
+    };
+  };
 
   const select = (nodeIds, edgeId, groupIds) => {
     const next = new Set();
@@ -2428,11 +2449,11 @@ function setupInteractions(model, renderer, render, history) {
     renderer.setView(view);
   };
 
-  // Zoom so ALL content fits the canvas, centred, with a margin of clear space
-  // around it. The bounding box spans every node, group, and routed edge
-  // polyline (so a long auto-routed edge with no waypoints is framed too).
-  // Scale is clamped to the wheel-zoom range; an empty graph just resets.
-  const fitView = () => {
+  // Bounding box of everything visible: nodes, groups, and routed edge
+  // polylines. Returns null for an empty graph. Used by fitView only — the
+  // per-frame clamp uses contentBoundsFast (routing every edge is too costly
+  // to repeat on each pointermove).
+  const contentBounds = () => {
     const bb = bbox();
     for (const n of model.nodes) {
       bb.grow(n.x, n.y);
@@ -2448,7 +2469,29 @@ function setupInteractions(model, renderer, render, history) {
       if (!ends) continue;
       for (const p of edgePoints(ends.a, ends.b, edge.points, obstacles, edge.id)) bb.grow(p.x, p.y);
     }
-    const b = bb.box();
+    return bb.box();
+  };
+
+  // Cheap variant: nodes + groups only, no edge routing. Safe per pointermove.
+  const contentBoundsFast = () => {
+    const bb = bbox();
+    for (const n of model.nodes) {
+      bb.grow(n.x, n.y);
+      bb.grow(n.x + nodeWidth(n), n.y + nodeHeight(n));
+    }
+    for (const g of model.groups || []) {
+      bb.grow(g.x, g.y);
+      bb.grow(g.x + g.w, g.y + g.h);
+    }
+    return bb.box();
+  };
+
+  // Zoom so ALL content fits the canvas, centred, with a margin of clear space
+  // around it. The bounding box spans every node, group, and routed edge
+  // polyline (so a long auto-routed edge with no waypoints is framed too).
+  // Scale is clamped to the wheel-zoom range; an empty graph just resets.
+  const fitView = () => {
+    const b = contentBounds();
     if (!b) return resetView(); // nothing to frame
     const { x0, y0, x1, y1 } = b;
     const r = svg.getBoundingClientRect();
@@ -2464,6 +2507,26 @@ function setupInteractions(model, renderer, render, history) {
     view.x = r.width / 2 - ((x0 + x1) / 2) * scale;
     view.y = r.height / 2 - ((y0 + y1) / 2) * scale;
     renderer.setView(view);
+  };
+
+  // Clamp the camera so the viewport stays inside the content bbox (with a
+  // small margin) — used only for touch panning, where a slight finger motion
+  // could otherwise throw everything off a small screen. Zoomed in this allows
+  // free panning right up to the outermost nodes; zoomed out (content smaller
+  // than the viewport on an axis) the content is locked centred on that axis so
+  // it can never drift into the void.
+  const clampTouchPan = () => {
+    const b = contentBoundsFast();
+    if (!b) return;
+    const r = svg.getBoundingClientRect();
+    const s = view.scale;
+    const m = 24; // clear space around the content, in screen px
+    const xLo = r.width - m - b.x1 * s;
+    const xHi = m - b.x0 * s;
+    view.x = xLo > xHi ? (r.width - (b.x0 + b.x1) * s) / 2 : Math.min(xHi, Math.max(xLo, view.x));
+    const yLo = r.height - m - b.y1 * s;
+    const yHi = m - b.y0 * s;
+    view.y = yLo > yHi ? (r.height - (b.y0 + b.y1) * s) / 2 : Math.min(yHi, Math.max(yLo, view.y));
   };
 
   // e.target.closest() scoped to the SVG (avoids matching menu elements).
@@ -3009,8 +3072,33 @@ function setupInteractions(model, renderer, render, history) {
   // compatibility events to the svg, which breaks button clicks and renaming.
   // pointermove/pointerup are listened for on window instead.
   svg.addEventListener('pointerdown', (e) => {
+    // touch: track every finger; a second finger turns the gesture into a
+    // pinch (zoom + pan), cancelling any pending background drag. A promoted
+    // object drag (connect, node move…) is left alone — extra fingers ignore it.
+    if (e.pointerType === 'touch') {
+      touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPointers.size >= 2) {
+        const pending = drag && (drag.kind === 'pan' || drag.kind === 'marquee' || drag.kind.startsWith('maybe-'));
+        if (!drag || pending) {
+          closeEditor();
+          closeMenu();
+          svg.classList.add('ng-panning');
+          drag = { kind: 'pinch', ...pinchStart() };
+          return;
+        }
+      }
+    }
     // middle button → pan
     if (e.button === 1) {
+      e.preventDefault();
+      closeMenu();
+      svg.classList.add('ng-panning');
+      drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+      return;
+    }
+    // Alt + left-drag → pan too (touchpad-friendly). Checked before any
+    // hit-testing so grabbing a node with Alt held still pans the canvas.
+    if (e.button === 0 && e.altKey) {
       e.preventDefault();
       closeMenu();
       svg.classList.add('ng-panning');
@@ -3122,6 +3210,12 @@ function setupInteractions(model, renderer, render, history) {
       const node = nodeG && findNode(model, nodeG.dataset.node);
       const param = node && node.params.find((p) => p.id === paramRow.dataset.paramrow);
       if (!node || !param) return;
+      // touch: an unselected node only gets selected — dragging to reorder (or
+      // move) needs a select first, so the tap-to-drag gesture never surprises.
+      if (e.pointerType === 'touch' && !selNodes.has(node.id)) {
+        select(node.id, null);
+        return;
+      }
       const p = screenToGraph(e.clientX, e.clientY);
       drag = {
         kind: 'maybe-paramrow',
@@ -3153,8 +3247,12 @@ function setupInteractions(model, renderer, render, history) {
         drag = { kind: 'maybe-node', id: node.id, ox: p.x, oy: p.y };
         return;
       }
-      if (!selNodes.has(node.id)) select(node.id, null);
+      const wasUnselected = !selNodes.has(node.id);
+      if (wasUnselected) select(node.id, null);
       else closeEditor();
+      // touch: an unselected node only gets selected — a second touch can drag
+      // it (or the whole selection). No accidental moves while panning.
+      if (e.pointerType === 'touch' && wasUnselected) return;
       // dragging one item of a multi-selection moves the whole selection —
       // groups included, so a mixed group + node selection travels together
       selectionDrag(p);
@@ -3204,15 +3302,26 @@ function setupInteractions(model, renderer, render, history) {
         drag = { kind: 'maybe-group', id: group.id, ox: p.x, oy: p.y };
         return;
       }
-      if (!selGroups.has(group.id)) select(null, null, group.id);
+      const wasUnselected = !selGroups.has(group.id);
+      if (wasUnselected) select(null, null, group.id);
       else closeEditor();
+      // touch: select first — only an already-selected group can be dragged.
+      if (e.pointerType === 'touch' && wasUnselected) return;
       drag = { kind: 'group', id: group.id, ox: p.x, oy: p.y, scope: groupScope(), pre: history.begin() };
       return;
     }
 
-    // empty canvas → clear selection and start a rectangular (marquee) selection
+    // empty canvas → clear selection and start a rectangular (marquee)
+    // selection. Touch has no marquee: one finger on the background pans
+    // instead; a stationary tap still clears/keeps selection via the click path.
     closeEditor();
     closeMenu();
+    if (e.pointerType === 'touch') {
+      if (selNodes.size || selEdge || selGroups.size) select(null, null);
+      svg.classList.add('ng-panning');
+      drag = { kind: 'pan', touch: true, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+      return;
+    }
     const base = e.shiftKey ? new Set(selNodes) : new Set();
     const baseGroups = e.shiftKey ? new Set(selGroups) : new Set();
     if (!e.shiftKey && (selNodes.size || selEdge || selGroups.size)) select(null, null);
@@ -3272,10 +3381,31 @@ function setupInteractions(model, renderer, render, history) {
   };
 
   const onPointerMove = (e) => {
+    if (e.pointerType === 'touch' && touchPointers.has(e.pointerId)) {
+      touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
     if (!drag) return;
-    if (drag.kind === 'pan') {
+    if (drag.kind === 'pinch') {
+      const pts = [...touchPointers.values()];
+      if (pts.length < 2) return;
+      const dist = Math.max(1, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y));
+      // Zoom-only pinch: additive linear scale anchored at the ORIGINAL midpoint
+      // (content under the fingers stays put), 1:1 with finger spread. Panning
+      // is one-finger; lifting a finger ends the gesture. Clamped so content
+      // can't drift off a small screen.
+      const s = Math.min(
+        MAX_SCALE,
+        Math.max(MIN_SCALE, drag.scale + (dist - drag.dist) * PINCH_ZOOM_RATE)
+      );
+      view.x = drag.cx - ((drag.cx - view.x) / view.scale) * s;
+      view.y = drag.cy - ((drag.cy - view.y) / view.scale) * s;
+      view.scale = s;
+      clampTouchPan();
+      renderer.setView(view);
+    } else if (drag.kind === 'pan') {
       view.x = drag.vx + (e.clientX - drag.sx);
       view.y = drag.vy + (e.clientY - drag.sy);
+      if (drag.touch) clampTouchPan();
       renderer.setView(view);
     } else if (drag.kind === 'maybe-node' || drag.kind === 'maybe-group' || drag.kind === 'maybe-paramrow') {
       // Deferred drags: promote to a real drag only once the pointer has moved
@@ -3525,7 +3655,22 @@ function setupInteractions(model, renderer, render, history) {
     }
   };
 
-  const onPointerUp = (e) => {
+  const endPointer = (e) => {
+    if (e.pointerType === 'touch' && touchPointers.has(e.pointerId)) {
+      touchPointers.delete(e.pointerId);
+      if (drag && drag.kind === 'pinch') {
+        if (touchPointers.size >= 2) {
+          // a finger was swapped — rebase the pinch on the remaining pair
+          Object.assign(drag, pinchStart());
+        } else {
+          // one or zero fingers left → end the pinch; panning is a fresh
+          // one-finger gesture (no demote, which used to jump the view)
+          svg.classList.remove('ng-panning');
+          drag = null;
+        }
+        return;
+      }
+    }
     if (!drag) return;
     // Commit any frame coalesced during the gesture before finalising, so the
     // drop state renders deterministically (and no stale rAF fires afterwards).
@@ -3605,7 +3750,8 @@ function setupInteractions(model, renderer, render, history) {
   };
 
   window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointerup', endPointer);
+  window.addEventListener('pointercancel', endPointer);
 
   // suppress the browser's middle-click autoscroll
   svg.addEventListener('auxclick', (e) => {
@@ -3844,7 +3990,8 @@ function setupInteractions(model, renderer, render, history) {
       clearTimeout(toastTimer);
       if (renderRaf != null) { cancelAnimationFrame(renderRaf); renderRaf = null; pendingDragging = false; }
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointerup', endPointer);
+      window.removeEventListener('pointercancel', endPointer);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onDocPointerDown, true);
     },

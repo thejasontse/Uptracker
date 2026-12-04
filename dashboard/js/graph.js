@@ -36,19 +36,17 @@ let viewMenuDismiss = null; // cleanup fn for the view-menu's document listeners
 let lastEffectiveSelection = new Set(); // last effective selection (change detection)
 let lastSelectionKeyStr = ''; // stringified last reported selection (flush comparison)
 
-// Left-drag panning. The read-only dashboard has no use for the library's
-// left-drag marquee select, so a press on empty canvas pans instead — via the
-// public panBy() API, without touching the vendor library. Node/group presses
-// keep selecting; middle-button pan and wheel zoom remain the library's own.
-// On touch devices a drag that starts on a node/group also pans (see the
-// touchNodePress threshold below); taps still select. All touch-specific logic
-// is gated on pointerType === 'touch', so desktop behavior is unchanged.
-let panning = null; // { id, lastX, lastY } while a left-drag pan is in flight
-const TOUCH_PAN_THRESHOLD = 8; // px before a touch press on a node becomes a pan
-let touchNodePress = null; // { id, startX, startY } — touch press on a node/group awaiting the threshold
+// Left-drag panning (mouse only). The read-only dashboard has no use for the
+// library's left-drag marquee select, so a press on empty canvas pans instead —
+// via the public panBy() API, without touching the vendor library. Node/group
+// presses keep selecting; middle-button pan and wheel zoom remain the library's
+// own. Touch is deliberately excluded: the vendor library now handles all touch
+// navigation natively (one-finger pan on empty canvas, two-finger pinch-zoom,
+// tap-to-select), so no app-level touch logic is needed here.
+let panning = null; // { lastX, lastY } while a left-drag pan is in flight
 
 const onPanMove = (e) => {
-  if (!panning || (panning.id !== null && e.pointerId !== panning.id)) return;
+  if (!panning) return;
   graph.panBy(e.clientX - panning.lastX, e.clientY - panning.lastY);
   panning.lastX = e.clientX;
   panning.lastY = e.clientY;
@@ -62,15 +60,15 @@ const endPan = () => {
   containerEl?.querySelector('.ng-svg')?.classList.remove('ng-panning');
 };
 const startPan = (e) => {
-  // Touch pans track their originating pointer so a second finger's
-  // up/cancel doesn't end the pan prematurely.
-  panning = { id: e.pointerType === 'touch' ? e.pointerId : null, lastX: e.clientX, lastY: e.clientY };
+  panning = { lastX: e.clientX, lastY: e.clientY };
   // Vendor CSS already styles .ng-panning with a grabbing cursor.
   containerEl.querySelector('.ng-svg')?.classList.add('ng-panning');
   document.addEventListener('pointermove', onPanMove, true);
   document.addEventListener('pointerup', endPan, true);
   document.addEventListener('pointercancel', endPan, true);
 };
+
+let selectionKey = () => ''; // set by initGraph() — live-DOM selection snapshot
 
 // Replace the library's editor glyphs on every node with a refresh button.
 // Idempotent: safe to call after any re-render (status repaints rebuild the
@@ -152,7 +150,7 @@ export function initGraph(container) {
   // live DOM instead.
   let pendingKey = null;
 
-  const selectionKey = () => Array.from(getEffectiveSelectedNodeIds()).sort().join(',');
+  selectionKey = () => Array.from(getEffectiveSelectedNodeIds()).sort().join(',');
 
   const flushSelectionChange = () => {
     // A pan ends with a pointerup on empty canvas, which the library treats as
@@ -160,6 +158,8 @@ export function initGraph(container) {
     // an edit — swallow that clear by syncing the reported key to the live DOM
     // without emitting. (The library's pointerup handler runs before our
     // capture-phase endPan, so any pending click annotation is already spent.)
+    // Touch pans are the vendor's own: its background pointerup clears the
+    // selection exactly like a tap would, which our rAF poll reports normally.
     if (panning) {
       pendingKey = null;
       lastSelectionKeyStr = selectionKey();
@@ -258,35 +258,27 @@ export function initGraph(container) {
     }
     // Node or group body: let the library select it, but flag the gesture so
     // the drag is suppressed below (a read-only dashboard never moves things).
-    // On touch, arm a pan fallback: dragging from a node pans the canvas
-    // instead of doing nothing; a tap without movement still selects.
+    // On touch the vendor already refuses to start a node/group drag unless the
+    // item was already selected, so suppressDrag only guards mouse drags.
     if (e.target.closest('[data-node], [data-group]')) {
       suppressDrag = true;
-      if (e.pointerType === 'touch') touchNodePress = { id: e.pointerId, startX: e.clientX, startY: e.clientY };
       return;
     }
     // Empty canvas: a plain left press pans (instead of the library's marquee);
     // Shift+left still marquee-selects. Edges fall through to edge-select.
-    if (!e.shiftKey && !e.target.closest('[data-edge]')) startPan(e);
+    // Touch is excluded — the vendor starts its own one-finger pan here.
+    if (e.pointerType !== 'touch' && !e.shiftKey && !e.target.closest('[data-edge]')) startPan(e);
   }, true);
   // Suppress the library's window-level pointermove while a node/group press is
   // in flight. Capture phase on document fires before the target and before the
   // window bubble listener, so stopImmediatePropagation() keeps the node still.
-  // Also promotes a touch press on a node/group into a canvas pan once the
-  // finger moves past a small threshold (taps without movement still select).
   document.addEventListener('pointermove', (e) => {
-    if (touchNodePress && e.pointerId === touchNodePress.id) {
-      const moved = Math.abs(e.clientX - touchNodePress.startX) + Math.abs(e.clientY - touchNodePress.startY);
-      if (moved > TOUCH_PAN_THRESHOLD) {
-        touchNodePress = null;
-        startPan(e);
-      }
-    }
-    if (suppressDrag) e.stopImmediatePropagation();
+    if (suppressDrag && e.pointerType !== 'touch') e.stopImmediatePropagation();
   }, true);
-  const endSuppress = () => { suppressDrag = false; touchNodePress = null; };
-  document.addEventListener('pointerup', endSuppress, true);
-  document.addEventListener('pointercancel', endSuppress, true);
+  const endPointerGesture = () => { suppressDrag = false; };
+  document.addEventListener('pointerup', endPointerGesture, true);
+  document.addEventListener('pointercancel', endPointerGesture, true);
+
   // The library binds its Delete/Backspace/undo shortcuts on window; block them
   // outright — the dashboard has no text inputs that need them.
   window.addEventListener('keydown', (e) => {
