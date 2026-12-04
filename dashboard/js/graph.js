@@ -44,6 +44,7 @@ let lastSelectionKeyStr = ''; // stringified last reported selection (flush comp
 // navigation natively (one-finger pan on empty canvas, two-finger pinch-zoom,
 // tap-to-select), so no app-level touch logic is needed here.
 let panning = null; // { lastX, lastY } while a left-drag pan is in flight
+const touchPointers = new Map(); // pointerId -> { x, y } for active touch pointers
 
 const onPanMove = (e) => {
   if (!panning) return;
@@ -241,6 +242,7 @@ export function initGraph(container) {
       .finally(() => btn.classList.remove('ng-btn-spin'));
   }, true);
   container.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (e.button !== 0) return; // middle (1) = pan, right (2) handled by contextmenu
     suppressDrag = false; // reset at the start of every gesture
     if (isPathLinkEvent(e)) return; // nodeLinks.js handles path-link presses itself
@@ -258,8 +260,9 @@ export function initGraph(container) {
     }
     // Node or group body: let the library select it, but flag the gesture so
     // the drag is suppressed below (a read-only dashboard never moves things).
-    // On touch the vendor already refuses to start a node/group drag unless the
-    // item was already selected, so suppressDrag only guards mouse drags.
+    // On touch this also blocks the vendor's second-touch move: tapping an
+    // unselected item selects it, and dragging an already-selected one would
+    // otherwise promote into a real node/group drag.
     if (e.target.closest('[data-node], [data-group]')) {
       suppressDrag = true;
       return;
@@ -271,11 +274,20 @@ export function initGraph(container) {
   }, true);
   // Suppress the library's window-level pointermove while a node/group press is
   // in flight. Capture phase on document fires before the target and before the
-  // window bubble listener, so stopImmediatePropagation() keeps the node still.
+  // window bubble listener, so stopImmediatePropagation() keeps things still —
+  // for mouse drags AND for touch (blocking the vendor's maybe-node/maybe-group
+  // promotion keeps already-selected items from being dragged on touch). The
+  // exception: once a second finger is down it's a pinch gesture — never
+  // interfere, so landing a finger on a selected node mid-pinch can't freeze it.
   document.addEventListener('pointermove', (e) => {
-    if (suppressDrag && e.pointerType !== 'touch') e.stopImmediatePropagation();
+    if (!suppressDrag) return;
+    if (e.pointerType === 'touch' && touchPointers.size >= 2) return;
+    e.stopImmediatePropagation();
   }, true);
-  const endPointerGesture = () => { suppressDrag = false; };
+  const endPointerGesture = (e) => {
+    if (e.pointerType === 'touch') touchPointers.delete(e.pointerId);
+    suppressDrag = false;
+  };
   document.addEventListener('pointerup', endPointerGesture, true);
   document.addEventListener('pointercancel', endPointerGesture, true);
 
