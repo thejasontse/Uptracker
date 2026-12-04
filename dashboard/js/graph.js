@@ -40,10 +40,15 @@ let lastSelectionKeyStr = ''; // stringified last reported selection (flush comp
 // left-drag marquee select, so a press on empty canvas pans instead — via the
 // public panBy() API, without touching the vendor library. Node/group presses
 // keep selecting; middle-button pan and wheel zoom remain the library's own.
-let panning = null; // { lastX, lastY } while a left-drag pan is in flight
+// On touch devices a drag that starts on a node/group also pans (see the
+// touchNodePress threshold below); taps still select. All touch-specific logic
+// is gated on pointerType === 'touch', so desktop behavior is unchanged.
+let panning = null; // { id, lastX, lastY } while a left-drag pan is in flight
+const TOUCH_PAN_THRESHOLD = 8; // px before a touch press on a node becomes a pan
+let touchNodePress = null; // { id, startX, startY } — touch press on a node/group awaiting the threshold
 
 const onPanMove = (e) => {
-  if (!panning || !graph) return;
+  if (!panning || (panning.id !== null && e.pointerId !== panning.id)) return;
   graph.panBy(e.clientX - panning.lastX, e.clientY - panning.lastY);
   panning.lastX = e.clientX;
   panning.lastY = e.clientY;
@@ -57,7 +62,9 @@ const endPan = () => {
   containerEl?.querySelector('.ng-svg')?.classList.remove('ng-panning');
 };
 const startPan = (e) => {
-  panning = { lastX: e.clientX, lastY: e.clientY };
+  // Touch pans track their originating pointer so a second finger's
+  // up/cancel doesn't end the pan prematurely.
+  panning = { id: e.pointerType === 'touch' ? e.pointerId : null, lastX: e.clientX, lastY: e.clientY };
   // Vendor CSS already styles .ng-panning with a grabbing cursor.
   containerEl.querySelector('.ng-svg')?.classList.add('ng-panning');
   document.addEventListener('pointermove', onPanMove, true);
@@ -251,8 +258,11 @@ export function initGraph(container) {
     }
     // Node or group body: let the library select it, but flag the gesture so
     // the drag is suppressed below (a read-only dashboard never moves things).
+    // On touch, arm a pan fallback: dragging from a node pans the canvas
+    // instead of doing nothing; a tap without movement still selects.
     if (e.target.closest('[data-node], [data-group]')) {
       suppressDrag = true;
+      if (e.pointerType === 'touch') touchNodePress = { id: e.pointerId, startX: e.clientX, startY: e.clientY };
       return;
     }
     // Empty canvas: a plain left press pans (instead of the library's marquee);
@@ -262,10 +272,19 @@ export function initGraph(container) {
   // Suppress the library's window-level pointermove while a node/group press is
   // in flight. Capture phase on document fires before the target and before the
   // window bubble listener, so stopImmediatePropagation() keeps the node still.
+  // Also promotes a touch press on a node/group into a canvas pan once the
+  // finger moves past a small threshold (taps without movement still select).
   document.addEventListener('pointermove', (e) => {
+    if (touchNodePress && e.pointerId === touchNodePress.id) {
+      const moved = Math.abs(e.clientX - touchNodePress.startX) + Math.abs(e.clientY - touchNodePress.startY);
+      if (moved > TOUCH_PAN_THRESHOLD) {
+        touchNodePress = null;
+        startPan(e);
+      }
+    }
     if (suppressDrag) e.stopImmediatePropagation();
   }, true);
-  const endSuppress = () => { suppressDrag = false; };
+  const endSuppress = () => { suppressDrag = false; touchNodePress = null; };
   document.addEventListener('pointerup', endSuppress, true);
   document.addEventListener('pointercancel', endSuppress, true);
   // The library binds its Delete/Backspace/undo shortcuts on window; block them
