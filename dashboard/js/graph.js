@@ -44,6 +44,7 @@ let lastSelectionKeyStr = ''; // stringified last reported selection (flush comp
 // navigation natively (one-finger pan on empty canvas, two-finger pinch-zoom,
 // tap-to-select), so no app-level touch logic is needed here.
 let panning = null; // { lastX, lastY } while a left-drag pan is in flight
+let panStartKey = ''; // effective-selection key when the current pan began
 const touchPointers = new Map(); // pointerId -> { x, y } for active touch pointers
 
 const onPanMove = (e) => {
@@ -62,6 +63,10 @@ const endPan = () => {
 };
 const startPan = (e) => {
   panning = { lastX: e.clientX, lastY: e.clientY };
+  // Snapshot the selection before the library's background-pointerdown handler
+  // runs (this capture-phase listener fires first), so flushSelectionChange can
+  // tell "pan noise" from a real deselect during the gesture.
+  panStartKey = selectionKey();
   // Vendor CSS already styles .ng-panning with a grabbing cursor.
   containerEl.querySelector('.ng-svg')?.classList.add('ng-panning');
   document.addEventListener('pointermove', onPanMove, true);
@@ -154,16 +159,22 @@ export function initGraph(container) {
   selectionKey = () => Array.from(getEffectiveSelectedNodeIds()).sort().join(',');
 
   const flushSelectionChange = () => {
-    // A pan ends with a pointerup on empty canvas, which the library treats as
-    // "click background" and clears the selection. Panning is navigation, not
-    // an edit — swallow that clear by syncing the reported key to the live DOM
-    // without emitting. (The library's pointerup handler runs before our
-    // capture-phase endPan, so any pending click annotation is already spent.)
-    // Touch pans are the vendor's own: its background pointerup clears the
-    // selection exactly like a tap would, which our rAF poll reports normally.
+    // While a left-drag pan is in flight, stay quiet about pan *noise* — but a
+    // press on empty canvas is also a real deselect: the library clears the
+    // selection on its background pointerdown, and that clear must reach the
+    // table/dock (clicking blank space shows all nodes again). So compare the
+    // live selection against the pre-pan snapshot: unchanged → swallow; any
+    // difference → it's a deliberate deselect, emit it.
+    // Touch pans are the vendor's own (no app-level panning here), so they are
+    // reported normally by the rAF poll.
     if (panning) {
       pendingKey = null;
-      lastSelectionKeyStr = selectionKey();
+      const key = selectionKey();
+      if (key === panStartKey) return; // nothing changed since the pan began
+      if (key !== lastSelectionKeyStr) {
+        lastSelectionKeyStr = key;
+        emitSelectionChange();
+      }
       return;
     }
     if (pendingKey !== null) {
