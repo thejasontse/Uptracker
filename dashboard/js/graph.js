@@ -46,6 +46,13 @@ let lastSelectionKeyStr = ''; // stringified last reported selection (flush comp
 let panning = null; // { lastX, lastY } while a left-drag pan is in flight
 let panStartKey = ''; // effective-selection key when the current pan began
 const touchPointers = new Map(); // pointerId -> { x, y } for active touch pointers
+// Native touch tracking: iOS WebKit does not always report pointerType as
+// 'touch' (the vendor library works around the same quirk internally, but its
+// tracker is private). Touch events fire BEFORE pointer events, so a finger is
+// registered here before its pointerdown arrives; touchend/touchcancel
+// un-register it. isTouchLike() mirrors the vendor's semantics.
+const nativeTouches = new Set();
+const isTouchLike = (e) => e.pointerType === 'touch' || nativeTouches.size > 0;
 
 const onPanMove = (e) => {
   if (!panning) return;
@@ -103,6 +110,14 @@ function decorateNodes() {
 export function initGraph(container) {
   graph = createGraph(container);
   containerEl = container;
+
+  // Feed the native-touch tracker above (see its comment). Container-level so
+  // fingers landing anywhere on the canvas — including over nodes — count.
+  const trackTouchStart = (e) => { for (const t of e.changedTouches) nativeTouches.add(t.identifier); };
+  const trackTouchEnd = (e) => { for (const t of e.changedTouches) nativeTouches.delete(t.identifier); };
+  container.addEventListener('touchstart', trackTouchStart);
+  container.addEventListener('touchend', trackTouchEnd);
+  container.addEventListener('touchcancel', trackTouchEnd);
 
   // Mirror the graph's dark theme onto <html> so the whole page follows
   // (the library toggles `dark` on the container from its context menu).
@@ -253,7 +268,7 @@ export function initGraph(container) {
       .finally(() => btn.classList.remove('ng-btn-spin'));
   }, true);
   container.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (isTouchLike(e)) touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (e.button !== 0) return; // middle (1) = pan, right (2) handled by contextmenu
     suppressDrag = false; // reset at the start of every gesture
     if (isPathLinkEvent(e)) return; // nodeLinks.js handles path-link presses itself
@@ -280,8 +295,9 @@ export function initGraph(container) {
     }
     // Empty canvas: a plain left press pans (instead of the library's marquee);
     // Shift+left still marquee-selects. Edges fall through to edge-select.
-    // Touch is excluded — the vendor starts its own one-finger pan here.
-    if (e.pointerType !== 'touch' && !e.shiftKey && !e.target.closest('[data-edge]')) startPan(e);
+    // Touch is excluded (isTouchLike, not just pointerType — iOS may misreport
+    // it): the vendor starts its own one-finger pan here.
+    if (!isTouchLike(e) && !e.shiftKey && !e.target.closest('[data-edge]')) startPan(e);
   }, true);
   // Suppress the library's window-level pointermove while a node/group press is
   // in flight. Capture phase on document fires before the target and before the
@@ -292,11 +308,15 @@ export function initGraph(container) {
   // interfere, so landing a finger on a selected node mid-pinch can't freeze it.
   document.addEventListener('pointermove', (e) => {
     if (!suppressDrag) return;
-    if (e.pointerType === 'touch' && touchPointers.size >= 2) return;
+    if (isTouchLike(e) && touchPointers.size >= 2) return;
     e.stopImmediatePropagation();
   }, true);
   const endPointerGesture = (e) => {
-    if (e.pointerType === 'touch') touchPointers.delete(e.pointerId);
+    // Unconditional: by pointerup the finger's touchend may have already
+    // drained nativeTouches (misreported pointerType would make isTouchLike
+    // false here), and a leaked touchPointers entry would keep the pinch
+    // exemption armed for the next gesture.
+    touchPointers.delete(e.pointerId);
     suppressDrag = false;
   };
   document.addEventListener('pointerup', endPointerGesture, true);
