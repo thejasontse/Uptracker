@@ -55,6 +55,9 @@ export const NG_CSS = `/* nodegraph.css — minimal themeable styles.
   background: var(--ng-bg);
   font-family: system-ui, sans-serif;
   user-select: none;
+  /* iOS Safari honors touch-action reliably on HTML elements but not always on
+     SVG ones — set it on the container too (paired with .ng-svg below). */
+  touch-action: none;
 }
 
 .ng-graph.dark {
@@ -2325,6 +2328,25 @@ function setupInteractions(model, renderer, render, history) {
   // Active touch pointers (pointerId → { x, y } in client coords). Two or more
   // fingers turn into a pinch gesture; see the pointerdown/move/up handlers.
   const touchPointers = new Map();
+  // Native touch tracking: iOS WebKit does not always report pointerType as
+  // 'touch' — when it doesn't, touches used to fall through to the mouse paths
+  // (a drag drew a marquee, a pinch zoomed the page). Touch events fire BEFORE
+  // pointer events, so a finger is registered here before its pointerdown
+  // arrives, and touchend/touchcancel un-register it.
+  const nativeTouches = new Set();
+  const onTouchStart = (e) => {
+    for (const t of e.changedTouches) nativeTouches.add(t.identifier);
+  };
+  const onTouchEnd = (e) => {
+    for (const t of e.changedTouches) nativeTouches.delete(t.identifier);
+  };
+  svg.addEventListener('touchstart', onTouchStart);
+  svg.addEventListener('touchend', onTouchEnd);
+  svg.addEventListener('touchcancel', onTouchEnd);
+
+  // True when the event belongs to a touch gesture: either the browser says so
+  // via pointerType, or a native finger is down on the canvas.
+  const isTouchLike = (e) => e.pointerType === 'touch' || nativeTouches.size > 0;
 
   // Initial pinch state from the two most recent touch pointers: their distance
   // and midpoint (container-relative, matching zoomAt's anchor space) plus the
@@ -3075,7 +3097,7 @@ function setupInteractions(model, renderer, render, history) {
     // touch: track every finger; a second finger turns the gesture into a
     // pinch (zoom + pan), cancelling any pending background drag. A promoted
     // object drag (connect, node move…) is left alone — extra fingers ignore it.
-    if (e.pointerType === 'touch') {
+    if (isTouchLike(e)) {
       touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touchPointers.size >= 2) {
         const pending = drag && (drag.kind === 'pan' || drag.kind === 'marquee' || drag.kind.startsWith('maybe-'));
@@ -3212,7 +3234,7 @@ function setupInteractions(model, renderer, render, history) {
       if (!node || !param) return;
       // touch: an unselected node only gets selected — dragging to reorder (or
       // move) needs a select first, so the tap-to-drag gesture never surprises.
-      if (e.pointerType === 'touch' && !selNodes.has(node.id)) {
+      if (isTouchLike(e) && !selNodes.has(node.id)) {
         select(node.id, null);
         return;
       }
@@ -3252,7 +3274,7 @@ function setupInteractions(model, renderer, render, history) {
       else closeEditor();
       // touch: an unselected node only gets selected — a second touch can drag
       // it (or the whole selection). No accidental moves while panning.
-      if (e.pointerType === 'touch' && wasUnselected) return;
+      if (isTouchLike(e) && wasUnselected) return;
       // dragging one item of a multi-selection moves the whole selection —
       // groups included, so a mixed group + node selection travels together
       selectionDrag(p);
@@ -3306,7 +3328,7 @@ function setupInteractions(model, renderer, render, history) {
       if (wasUnselected) select(null, null, group.id);
       else closeEditor();
       // touch: select first — only an already-selected group can be dragged.
-      if (e.pointerType === 'touch' && wasUnselected) return;
+      if (isTouchLike(e) && wasUnselected) return;
       drag = { kind: 'group', id: group.id, ox: p.x, oy: p.y, scope: groupScope(), pre: history.begin() };
       return;
     }
@@ -3316,7 +3338,7 @@ function setupInteractions(model, renderer, render, history) {
     // instead; a stationary tap still clears/keeps selection via the click path.
     closeEditor();
     closeMenu();
-    if (e.pointerType === 'touch') {
+    if (isTouchLike(e)) {
       if (selNodes.size || selEdge || selGroups.size) select(null, null);
       svg.classList.add('ng-panning');
       drag = { kind: 'pan', touch: true, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
@@ -3381,7 +3403,9 @@ function setupInteractions(model, renderer, render, history) {
   };
 
   const onPointerMove = (e) => {
-    if (e.pointerType === 'touch' && touchPointers.has(e.pointerId)) {
+    // Gate on the map, not pointerType: iOS may report a non-touch pointerType,
+    // and only tracked (touch-like) pointers ever land in touchPointers.
+    if (touchPointers.has(e.pointerId)) {
       touchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
     if (!drag) return;
@@ -3656,7 +3680,9 @@ function setupInteractions(model, renderer, render, history) {
   };
 
   const endPointer = (e) => {
-    if (e.pointerType === 'touch' && touchPointers.has(e.pointerId)) {
+    // Gate on the map, not pointerType (see onPointerMove): pinch cleanup must
+    // run even when the browser misreports the pointerType of the last finger.
+    if (touchPointers.has(e.pointerId)) {
       touchPointers.delete(e.pointerId);
       if (drag && drag.kind === 'pinch') {
         if (touchPointers.size >= 2) {
@@ -3752,6 +3778,17 @@ function setupInteractions(model, renderer, render, history) {
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', endPointer);
   window.addEventListener('pointercancel', endPointer);
+
+  // iOS can still steal touches for native page scroll / pinch-zoom even with
+  // touch-action in the CSS — cancelling touchmove while a finger is down on
+  // the canvas is the reliable way to keep the gesture (it also stops a
+  // pointercancel from killing an in-flight pan). Non-passive is required for
+  // preventDefault to take effect. Scoped to the svg, so the editor input and
+  // menus (container children) keep native touch behavior for text editing.
+  const onTouchMove = (e) => {
+    if (nativeTouches.size > 0) e.preventDefault();
+  };
+  svg.addEventListener('touchmove', onTouchMove, { passive: false });
 
   // suppress the browser's middle-click autoscroll
   svg.addEventListener('auxclick', (e) => {
@@ -3988,10 +4025,12 @@ function setupInteractions(model, renderer, render, history) {
       closeEditor(false);
       closeMenu();
       clearTimeout(toastTimer);
+      nativeTouches.clear(); // svg listeners die with the element; drop stale fingers anyway
       if (renderRaf != null) { cancelAnimationFrame(renderRaf); renderRaf = null; pendingDragging = false; }
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', endPointer);
       window.removeEventListener('pointercancel', endPointer);
+      svg.removeEventListener('touchmove', onTouchMove);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onDocPointerDown, true);
     },
