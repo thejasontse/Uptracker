@@ -295,10 +295,14 @@ main.table-max { flex: none; height: 0; overflow: hidden; }
   #dock .dock-corner { right: auto; left: -15px; }
 
   /* Dim the canvas while the overlay panel is open; a press anywhere outside
-     the panel (the dim surface or the canvas) dismisses it. */
+     the panel dismisses it. The dim layer is PURELY VISUAL (pointer-events:
+     none): dismissal is JS-driven (app.js listens for pointerdown on document,
+     capture phase, regardless of what the press lands on), and if the layer
+     captured pointers it would swallow every canvas touch — killing graph
+     pan/pinch and letting iOS natively pan/zoom the page instead. */
   body.dock-open main::after {
     content: ''; position: absolute; inset: 0; z-index: 9;
-    background: #00000055; pointer-events: auto;
+    background: #00000055; pointer-events: none;
   }
 
   /* Bigger touch targets for the bar controls. */
