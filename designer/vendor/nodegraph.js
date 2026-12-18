@@ -279,6 +279,10 @@ export const NG_CSS = `/* nodegraph.css — minimal themeable styles.
   display: flex;
   flex-direction: column;
 }
+/* NOTE: the top-level menu must stay overflow-visible — it is the containing
+   block for the absolutely-positioned submenus, so any clip/scroll rule here
+   hides them. Submenu overflow is handled per-submenu (inline max-height +
+   overflow-y below). */
 .ng-menu button {
   display: block;
   width: 100%;
@@ -311,6 +315,7 @@ export const NG_CSS = `/* nodegraph.css — minimal themeable styles.
   position: absolute;
   left: calc(100% + 2px);
   top: -5px;
+  overflow-y: auto; /* paired with the inline max-height showSub() applies */
 }
 .ng-menu-submenu.ng-menu-submenu-left { left: auto; right: calc(100% + 2px); }
 .ng-menu-item:hover > .ng-menu-submenu,
@@ -587,20 +592,34 @@ function findEdge(model, id) {
   return indexEdges(model).get(id);
 }
 
+// Outward direction of each port kind. Edges are routed so their first and
+// last leg runs along it — a stub sticking straight out of the port, never
+// parallel to the node/group border it sits on.
+const OUT_DIR = { x: 1, y: 0 };
+const IN_DIR = { x: -1, y: 0 };
+const GROUP_PORT_DIRS = {
+  top: { x: 0, y: -1 },
+  bottom: { x: 0, y: 1 },
+  left: { x: -1, y: 0 },
+  right: { x: 1, y: 0 },
+};
+
 // An edge endpoint is a ref: either a param port { node, param } or a group
 // boundary port { group, port }. Resolve a ref to its graph point (or null
-// when the thing it points at is gone). `side` only matters for param ports
-// (out = right edge, in = left edge); group ports sit on the group's border.
+// when the thing it points at is gone) plus the port's outward `dir` (see
+// OUT_DIR). `side` only matters for param ports (out = right edge, in = left
+// edge); group ports sit on the group's border and face their side.
 function resolveEnd(model, ref, side) {
   if (!ref) return null;
   if (ref.group != null) {
     const g = findGroup(model, ref.group);
     const p = g && (g.ports || []).find((pp) => pp.id === ref.port);
-    return g && p ? groupPortPos(g, p) : null;
+    return g && p ? { ...groupPortPos(g, p), dir: GROUP_PORT_DIRS[p.side] || GROUP_PORT_DIRS.right } : null;
   }
   const n = findNode(model, ref.node);
   const p = n && n.params.find((pp) => pp.id === ref.param);
-  return n && p ? portPos(n, p, side) : null;
+  if (!n || !p) return null;
+  return { ...portPos(n, p, side), dir: side === 'out' ? OUT_DIR : IN_DIR };
 }
 
 // True when two endpoint refs point at the same port (either kind).
@@ -776,7 +795,27 @@ export function removeGroupPort(model, groupId, portId) {
 export function edgeEnds(model, edge) {
   const a = resolveEnd(model, edge.source, 'out');
   const b = resolveEnd(model, edge.target, 'in');
-  return a && b ? { a, b } : null;
+  if (!a || !b) return null;
+  // A group port facing a member node routes from INSIDE the group: flip its
+  // outward direction so the stub tip sits in the interior and the route
+  // leads out through the port instead of wandering outside and back in.
+  inwardStubForMember(model, edge.source, a, edge.target);
+  inwardStubForMember(model, edge.target, b, edge.source);
+  return { a, b };
+}
+
+// Flip `end`'s dir to point into its group when the other endpoint ref is a
+// node whose centre lies inside that group (see edgeEnds).
+function inwardStubForMember(model, ref, end, otherRef) {
+  if (!ref || !ref.group || !otherRef || !otherRef.node) return;
+  const g = findGroup(model, ref.group);
+  const n = findNode(model, otherRef.node);
+  if (!g || !n) return;
+  const cx = n.x + nodeWidth(n) / 2;
+  const cy = n.y + nodeHeight(n) / 2;
+  if (cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h) {
+    end.dir = { x: -end.dir.x, y: -end.dir.y };
+  }
 }
 
 // Run `mutate` and translate the waypoint runs glued to the ports of every
@@ -1288,7 +1327,7 @@ export function edgePath(a, b) {
 // Insert bridge waypoints so any list of points forms an orthogonal (90°)
 // polyline. Guarantees the invariant that no segment is ever diagonal, no
 // matter how the waypoints were produced (drag, collapse, import…).
-function orthogonalize(pts) {
+function orthogonalize(pts, stubA = null, stubB = null) {
   const out = [{ x: pts[0].x, y: pts[0].y }];
   for (let i = 1; i < pts.length; i++) {
     const prev = out[out.length - 1];
@@ -1297,10 +1336,18 @@ function orthogonalize(pts) {
       out.push({ x: cur.x, y: cur.y });
       continue;
     }
-    // diagonal → insert a corner. Pick the orientation that continues the
-    // run we arrived on, so the bridge never folds back on itself.
+    // diagonal → insert a corner, continuing the run we arrived on so the
+    // bridge never folds back on itself. Exception at an enforced port stub:
+    // if that continuation would sit behind the port's face plane (inside
+    // the node/group), take the other orientation and clear the port first.
     const arrivedVertically = out.length >= 2 && out[out.length - 2].x === prev.x;
-    out.push(arrivedVertically ? { x: prev.x, y: cur.y } : { x: cur.x, y: prev.y });
+    const corner = arrivedVertically ? { x: prev.x, y: cur.y } : { x: cur.x, y: prev.y };
+    const atA = !!stubA && prev.x === stubA.x && prev.y === stubA.y;
+    const atB = !!stubB && cur.x === stubB.x && cur.y === stubB.y;
+    if ((atA || atB) && behind(corner, atA ? stubA : stubB)) {
+      // flip orientation: clear the port face before turning
+      out.push(arrivedVertically ? { x: cur.x, y: prev.y } : { x: prev.x, y: cur.y });
+    } else out.push(corner);
     out.push({ x: cur.x, y: cur.y });
   }
   return out;
@@ -1438,7 +1485,11 @@ function routeSignature(a, b, rects) {
   const x1 = Math.max(a.x, b.x) + pad;
   const y0 = Math.min(a.y, b.y) - pad;
   const y1 = Math.max(a.y, b.y) + pad;
-  let s = `${a.x},${a.y}|${b.x},${b.y}|`;
+  // dirs are part of the signature: a group port's stub flips when the other
+  // end is a member node (see edgeEnds), and those routes differ.
+  const da = a.dir || OUT_DIR;
+  const db = b.dir || IN_DIR;
+  let s = `${a.x},${a.y},${da.x},${da.y}|${b.x},${b.y},${db.x},${db.y}|`;
   for (const r of rects) {
     if (r.x < x1 && r.x + r.w > x0 && r.y < y1 && r.y + r.h > y0) {
       s += `${r.x}:${r.y}:${r.w}:${r.h};`;
@@ -1449,8 +1500,10 @@ function routeSignature(a, b, rects) {
 
 function routeOrthogonal(a, b, obstacles, M = GRID) {
   const S = GRID; // stub length out of each port
-  const aStub = { x: a.x + S, y: a.y };
-  const bStub = { x: b.x - S, y: b.y };
+  const da = a.dir || OUT_DIR;
+  const db = b.dir || IN_DIR;
+  const aStub = { x: a.x + da.x * S, y: a.y + da.y * S };
+  const bStub = { x: b.x + db.x * S, y: b.y + db.y * S };
   const inside = (r, p) => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
   // Grow each node by the keep-out margin — except when a port's stub lands
   // inside the grown box (nodes packed closer than the margin): there is no
@@ -1494,7 +1547,10 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
     const hi = Math.max(x0, x1);
     return rects.some((r) => r.y < y && y < r.y + r.h && r.x < hi && lo < r.x + r.w);
   };
-  const clear = !hitsV(aStub.x, aStub.y, midY) &&
+  // The Z fast path assumes both stubs are horizontal (node param ports);
+  // any vertical stub (group top/bottom port) falls through to the BFS.
+  const clear = da.x !== 0 && db.x !== 0 &&
+                !hitsV(aStub.x, aStub.y, midY) &&
                 !hitsH(midY, aStub.x, bStub.x) &&
                 !hitsV(bStub.x, midY, bStub.y);
   if (clear) {
@@ -1537,6 +1593,15 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
   const blockedV = (i, j0, j1) =>
     blockedSpans(spansV[i], Math.min(Y[j0], Y[j1]), Math.max(Y[j0], Y[j1]));
 
+  // A route may never pass through a port itself: block both port cells so
+  // the BFS can't run along the port's row/column into the stub from the
+  // wrong side (the "parallel termination hugging the group edge" artifact).
+  const pai = X.indexOf(a.x);
+  const paj = Y.indexOf(a.y);
+  const pbi = X.indexOf(b.x);
+  const pbj = Y.indexOf(b.y);
+  const isPortCell = (i, j) => (i === pai && j === paj) || (i === pbi && j === pbj);
+
   const N = nx * ny * 2;
   const dist = new Float64Array(N).fill(Infinity);
   const prev = new Int32Array(N).fill(-1);
@@ -1550,8 +1615,11 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
   const dq = new Int32Array(cap);
   let head = cap >> 1;
   let tail = head;
-  dq[tail++] = idx(si, sj, 0);
-  dist[idx(si, sj, 0)] = 0;
+  // Seed the BFS moving along the exit stub's axis: continuing straight out
+  // of the port is free; turning at the stub tip costs one bend.
+  const startDir = da.x !== 0 ? 0 : 1;
+  dq[tail++] = idx(si, sj, startDir);
+  dist[idx(si, sj, startDir)] = 0;
   while (head < tail) {
     const cur = dq[head++];
     if (done[cur]) continue;
@@ -1562,7 +1630,7 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
     const i = (ij - j) / ny;
     const cd = dist[cur];
     for (const ni of [i - 1, i + 1]) {
-      if (ni < 0 || ni >= nx || blockedH(j, i, ni)) continue;
+      if (ni < 0 || ni >= nx || blockedH(j, i, ni) || isPortCell(ni, j)) continue;
       const k = idx(ni, j, 0);
       if (done[k] || cd >= dist[k]) continue;
       dist[k] = cd; prev[k] = cur;
@@ -1570,7 +1638,7 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
       dq[head] = k; // straight: free
     }
     for (const nj of [j - 1, j + 1]) {
-      if (nj < 0 || nj >= ny || blockedV(i, j, nj)) continue;
+      if (nj < 0 || nj >= ny || blockedV(i, j, nj) || isPortCell(i, nj)) continue;
       const k = idx(i, nj, 1);
       if (done[k]) continue;
       if (cd + 1 < dist[k]) {
@@ -1581,10 +1649,11 @@ function routeOrthogonal(a, b, obstacles, M = GRID) {
     }
   }
 
-  // The final stub (bStub → b) is horizontal; arriving vertically at bStub adds
-  // one more bend, so weigh both arrival directions.
-  const endH = dist[idx(ti, tj, 0)];
-  const endV = dist[idx(ti, tj, 1)] + 1;
+  // The final stub (bStub → b) runs along db's axis; arriving across that
+  // axis adds one more bend, so weigh both arrival directions.
+  const alongB = db.x !== 0 ? 0 : 1;
+  const endH = dist[idx(ti, tj, 0)] + (alongB === 0 ? 0 : 1);
+  const endV = dist[idx(ti, tj, 1)] + (alongB === 1 ? 0 : 1);
   const endDir = endH <= endV ? 0 : 1;
   if (!isFinite(Math.min(endH, endV))) return null;
 
@@ -1620,16 +1689,55 @@ function autoRoute(edgeId, a, b, obstacles) {
   return pts;
 }
 
+// Signed distance of pt in front of a stubbed port's face plane (port =
+// the resolved endpoint; its stub tip is port + dir·GRID). Negative = behind
+// the face, i.e. inside the node/group — no route leg may go there.
+function behind(pt, end) {
+  const d = end.dir || OUT_DIR;
+  return (pt.x - end.x) * d.x + (pt.y - end.y) * d.y < 0;
+}
+
+// True when the leg port→pt already leaves/enters perpendicular AND outward.
+function alongDir(pt, port, dir) {
+  const aligned = dir.x !== 0 ? pt.y === port.y : pt.x === port.x;
+  return aligned && !behind(pt, { x: port.x, y: port.y, dir });
+}
+
 export function edgePoints(a, b, corners = [], obstacles = null, edgeId = null) {
+  // Enforce perpendicular stubs: extend each port by GRID along its outward
+  // direction and route the interior between the stub tips. The first and
+  // last legs are perpendicular to their ports by construction; simplify()
+  // collapses the stub points wherever the route was already aligned.
+  const dirA = a.dir || OUT_DIR;
+  const dirB = b.dir || IN_DIR;
+  const ap = { x: a.x + dirA.x * GRID, y: a.y + dirA.y * GRID, dir: dirA };
+  const bp = { x: b.x + dirB.x * GRID, y: b.y + dirB.y * GRID, dir: dirB };
   if (!corners.length && obstacles && obstacles.length) {
     const auto = autoRoute(edgeId, a, b, obstacles);
-    if (auto) return simplify(dedupe(orthogonalize([a, ...auto, b])));
+    if (auto) {
+      // The BFS chain starts/ends at the stub tips, but the Z fast path
+      // returns only mid-line points — splice the tips in so every auto
+      // route leaves/enters perpendicular too.
+      const chain = [a];
+      if (!auto.length || auto[0].x !== ap.x || auto[0].y !== ap.y) chain.push(ap);
+      for (const p of auto) chain.push(p);
+      if (!auto.length || auto[auto.length - 1].x !== bp.x || auto[auto.length - 1].y !== bp.y) chain.push(bp);
+      chain.push(b);
+      return simplify(dedupe(orthogonalize(chain, ap, bp)));
+    }
   }
-  const mid = snapToGrid((a.x + b.x) / 2);
+  // A corner dragged onto the port's own axis, behind its face plane, is an
+  // unreachable artifact (the leg would run back into the port) — drop it;
+  // off-axis corners stay and the stub fold rule below routes around them.
+  const onAxis = (pt, end, d) => (d.x !== 0 ? pt.y === end.y : pt.x === end.x);
+  while (corners.length && behind(corners[0], { ...a, dir: dirA }) && onAxis(corners[0], a, dirA)) corners = corners.slice(1);
+  while (corners.length && behind(corners[corners.length - 1], { ...b, dir: dirB }) && onAxis(corners[corners.length - 1], b, dirB)) corners = corners.slice(0, -1);
+  const mid = snapToGrid((ap.x + bp.x) / 2);
   const raw = corners.length
-    ? [a, ...corners, b]
-    : [a, { x: mid, y: a.y }, { x: mid, y: b.y }, b];
-  return simplify(dedupe(orthogonalize(raw)));
+    ? [a, ...(alongDir(corners[0], a, dirA) ? [] : [ap]), ...corners,
+       ...(alongDir(corners[corners.length - 1], b, dirB) ? [] : [bp]), b]
+    : [a, ap, { x: mid, y: ap.y }, { x: mid, y: bp.y }, bp, b];
+  return simplify(dedupe(orthogonalize(raw, ap, bp)));
 }
 
 // The straight run through segment `index` of an orthogonal polyline:
@@ -1645,7 +1753,12 @@ function segmentRun(pts, index) {
   const run = [];
   for (let s = index; s >= 0 && pts[s][axis] === v; s--) run.push(s);
   for (let t = index + 1; t < pts.length && pts[t][axis] === v; t++) run.push(t);
-  return { run, axis, locked: run.includes(0) || run.includes(pts.length - 1) };
+  // A run touching a port is its stub — locked, no grip. Exception: a bare
+  // 2-segment (L) edge has only stub legs, so locking both leaves the edge
+  // with zero grips and no way to adjust it; allow sliding either leg (the
+  // drag re-expands it into a Z and edgePoints() keeps stubs perpendicular).
+  const locked = pts.length !== 3 && (run.includes(0) || run.includes(pts.length - 1));
+  return { run, axis, locked };
 }
 
 // True when segment `index` can be slid (its run is not pinned to a port).
@@ -1670,6 +1783,15 @@ export function moveSegment(a, b, corners, index, dx, dy, obstacles = null, snap
     d = snapToGrid(coord + d) - coord;
     if (!d) return corners;
   }
+  // Never let a dragged run settle exactly on the column/row of a facing
+  // port — that collapses the route into a dead 2-segment L. Stop one grid
+  // line short, on the side the run came from; the stub stays visible.
+  const coord0 = pts[seg.run[0]][seg.axis];
+  const faces = seg.axis === 'y'
+    ? [[a.y, (a.dir || OUT_DIR).y], [b.y, (b.dir || IN_DIR).y]]
+    : [[a.x, (a.dir || OUT_DIR).x], [b.x, (b.dir || IN_DIR).x]];
+  for (const [v, dc] of faces) if (dc !== 0 && coord0 + d === v) d += coord0 < v ? -GRID : GRID;
+  if (!d) return corners;
   for (const k of seg.run) pts[k][seg.axis] += d;
   return pts.slice(1, -1).map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
 }
@@ -1967,7 +2089,7 @@ export class Renderer {
       // boundary ports ride on the border, drawn after the rects so nothing clips them
       for (const port of group.ports || []) {
         const pp = groupPortPos(group, port);
-        scene.triangles.push({ pts: portTrianglePoints(pp.x, pp.y), fill: colors.groupPort, stroke: colors.groupPort, strokeWidth: 1 });
+        scene.circles.push({ x: pp.x, y: pp.y, r: 5, fill: colors.groupPort, stroke: colors.groupPort, strokeWidth: 1 });
       }
     }
 
@@ -2127,7 +2249,9 @@ export class Renderer {
     // larger hit circle so it is easy to grab, exactly like a node's port.
     for (const port of group.ports || []) {
       const p = groupPortPos(group, port);
-      el('path', { d: portTrianglePath(p.x, p.y), class: 'ng-group-port', 'data-gport': group.id, 'data-gport-id': port.id, 'data-group': group.id }, this.groupPortsLayer);
+      // plain circle — a group port is side-agnostic (a triangle would imply
+      // a facing direction that top/bottom ports don't have)
+      el('circle', { cx: p.x, cy: p.y, r: 5, class: 'ng-group-port', 'data-gport': group.id, 'data-gport-id': port.id, 'data-group': group.id }, this.groupPortsLayer);
       el('circle', { cx: p.x, cy: p.y, r: 10, class: 'ng-port-hit ng-gport-hit', 'data-gport': group.id, 'data-gport-id': port.id, 'data-group': group.id }, this.groupPortsLayer);
     }
     if (selected) {
@@ -3042,9 +3166,18 @@ function setupInteractions(model, renderer, render, history) {
             }
             // flip to the left when the submenu would spill outside the canvas
             sub.classList.remove('ng-menu-submenu-left');
+            sub.style.top = ''; // reset the vertical clamp from a previous show
+            // A CSS % max-height here would resolve against the row (its
+            // containing block), not the canvas — cap it inline instead, so a
+            // palette taller than the canvas scrolls (overflow-y in the CSS).
+            sub.style.maxHeight = `${Math.max(120, cr.height - 8)}px`;
             sub.style.display = 'flex';
             const sr = sub.getBoundingClientRect();
             if (sr.right > cr.right - 4) sub.classList.add('ng-menu-submenu-left');
+            // shift up when the bottom spills past the canvas edge; maxHeight
+            // caps the submenu at the canvas height, so this always fits
+            const over = sr.bottom - (cr.bottom - 4);
+            if (over > 0) sub.style.top = `${-5 - over}px`;
           };
           // Hover-intent: wait a beat before collapsing, so the pointer can
           // cross the 2px gap between a row and its submenu without the menu
@@ -3659,7 +3792,7 @@ function setupInteractions(model, renderer, render, history) {
             ? { x1: g.x, y1: g.y, x2: g.x, y2: g.y + g.h }
             : { x1: g.x + g.w, y1: g.y, x2: g.x + g.w, y2: g.y + g.h };
     el('line', { ...ends, class: 'ng-group-border-hint' }, renderer.indicatorLayer);
-    el('path', { d: portTrianglePath(cand.x, cand.y), class: 'ng-port-ghost' }, renderer.indicatorLayer);
+    el('circle', { cx: cand.x, cy: cand.y, r: 5, class: 'ng-port-ghost' }, renderer.indicatorLayer);
   };
 
   // Orient a drop so the edge always runs out → in, whichever end the drag
