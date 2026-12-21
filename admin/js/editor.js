@@ -8,8 +8,8 @@ import { api } from './api.js';
 import { state } from './state.js';
 import { breadcrumb, esc, toast } from './util.js';
 import {
-  scanParams, paramValueMap, paramDefault, renderMustaches, customParamValues,
-  paintParamFields, attachParamAutocomplete,
+  scanParams, datasetParamTexts, paramValueMap, paramDefault, renderMustaches,
+  customParamValues, paintParamFields, attachParamAutocomplete,
 } from './params.js';
 import { showTestResult } from './dockTerminal.js';
 
@@ -44,15 +44,11 @@ let tplActive = null;    // dataset template payload currently applied to the dr
 let paramValues = {};    // user-entered [Param] values, keyed by display name
 
 // All [Param] names referenced anywhere in the draft: the dataset name/script
-// plus every metric name/regex/unit and rule value. Mirrors the backend scan in
-// templates._dataset_param_texts so a token in a metric/rule field gets an input.
+// plus every metric name/regex/unit and rule value. The shared
+// datasetParamTexts mirrors the backend scan in templates._dataset_param_texts,
+// so the Metrics and Rules pages agree on exactly which tokens exist.
 function draftParamNames() {
-  const texts = [draft.name, draft.script];
-  for (const m of draft.metrics || []) {
-    texts.push(m.name, m.regex, m.unit);
-    for (const r of m.rules || []) texts.push(r.value);
-  }
-  return scanParams(texts);
+  return scanParams(datasetParamTexts(draft));
 }
 
 // Where each [Param] token lives in the draft — { [name]: "script · metric …" }

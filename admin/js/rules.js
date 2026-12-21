@@ -7,7 +7,8 @@ import { api } from './api.js';
 import { state } from './state.js';
 import { breadcrumb, esc, toast, RULE_STATUSES } from './util.js';
 import {
-  scanParams, paramValueMap, missingParams, attachParamAutocomplete,
+  scanParams, datasetParamTexts, paramValueMap, missingParams,
+  attachParamAutocomplete,
 } from './params.js';
 import { showTestResult, setRuleLines } from './dockTerminal.js';
 import { compare as compareRule } from './rulesEngine.js';
@@ -37,12 +38,16 @@ function _parseStatusDefault(raw) {
 }
 let lastTest = null;     // parsed value entry from the most recent test run
 
-// All [Param] names referenced across the test: dataset script, metric regex,
-// and every rule value. Mirrors the backend scan so each token gets an input.
+// All [Param] names in the whole dataset — name, script, every metric's
+// name/regex/unit and every rule value (this metric's draft rules included) —
+// mirroring the backend scan and the other dock pages, so validation here
+// covers exactly the tokens collection will resolve.
 function testParamNames() {
-  const texts = [dataset && dataset.script, metric && metric.regex];
-  for (const r of draft.rules) texts.push(r.value);
-  return scanParams(texts.filter((t) => typeof t === 'string'));
+  const all = (dataset && dataset.metrics && dataset.metrics.length) ? dataset.metrics : [metric];
+  const metrics = all.map((m) => (m.id === metric.id ? { ...m, rules: draft.rules } : m));
+  return scanParams(datasetParamTexts({
+    name: dataset && dataset.name, script: dataset && dataset.script, metrics,
+  }));
 }
 
 // The three assignable statuses (unknown is the fallback, never chosen here).

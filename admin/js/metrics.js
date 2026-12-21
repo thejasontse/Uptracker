@@ -6,7 +6,8 @@ import { api } from './api.js';
 import { state } from './state.js';
 import { breadcrumb, esc, toast } from './util.js';
 import {
-  scanParams, missingParams, customParamValues, attachParamAutocomplete,
+  scanParams, datasetParamTexts, missingParams, customParamValues,
+  attachParamAutocomplete,
 } from './params.js';
 import { showTestResult } from './dockTerminal.js';
 
@@ -18,12 +19,15 @@ let ctx = null;          // { go, onSaved } from the panel router
 let lastTest = null;     // { [metricName]: parsedEntry } from the most recent test run
 let paramValues = {};    // user-entered [Param] values, keyed by display name
 
-// All [Param] names referenced across the draft: the dataset script plus every
-// metric name/regex/unit. Mirrors the backend scan so a token gets an input.
+// All [Param] names referenced across the dataset: name + script plus every
+// metric name/regex/unit AND rule value — the same scope the backend scans
+// (templates._dataset_param_texts) and the dataset editor uses, so saving here
+// can't drop param_values for rule-only tokens. The draft metrics carry any
+// unsaved edits (including their rules) into the scan.
 function draftParamNames() {
-  const texts = [dataset && dataset.script];
-  for (const m of draft) texts.push(m.name, m.regex, m.unit);
-  return scanParams(texts.filter((t) => typeof t === 'string'));
+  return scanParams(datasetParamTexts({
+    name: dataset && dataset.name, script: dataset && dataset.script, metrics: draft,
+  }));
 }
 
 export function renderMetricsView(body, node, ds, navCtx) {
