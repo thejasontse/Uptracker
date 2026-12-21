@@ -20,10 +20,11 @@ let lastTest = null;     // { [metricName]: parsedEntry } from the most recent t
 let paramValues = {};    // user-entered [Param] values, keyed by display name
 
 // All [Param] names referenced across the dataset: name + script plus every
-// metric name/regex/unit AND rule value — the same scope the backend scans
+// metric name/unit AND non-regex rule value — the same scope the backend scans
 // (templates._dataset_param_texts) and the dataset editor uses, so saving here
-// can't drop param_values for rule-only tokens. The draft metrics carry any
-// unsaved edits (including their rules) into the scan.
+// can't drop param_values for rule-only tokens. Metric regexes are excluded
+// (their brackets are regex syntax). The draft metrics carry any unsaved
+// edits (including their rules) into the scan.
 function draftParamNames() {
   return scanParams(datasetParamTexts({
     name: dataset && dataset.name, script: dataset && dataset.script, metrics: draft,

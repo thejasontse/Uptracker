@@ -44,9 +44,11 @@ let tplActive = null;    // dataset template payload currently applied to the dr
 let paramValues = {};    // user-entered [Param] values, keyed by display name
 
 // All [Param] names referenced anywhere in the draft: the dataset name/script
-// plus every metric name/regex/unit and rule value. The shared
-// datasetParamTexts mirrors the backend scan in templates._dataset_param_texts,
-// so the Metrics and Rules pages agree on exactly which tokens exist.
+// plus every metric name/unit and non-regex rule value (metric regexes and
+// `regex`-op rule values are excluded — their brackets are regex syntax).
+// The shared datasetParamTexts mirrors the backend scan in
+// templates._dataset_param_texts, so the Metrics and Rules pages agree on
+// exactly which tokens exist.
 function draftParamNames() {
   return scanParams(datasetParamTexts(draft));
 }
@@ -69,9 +71,11 @@ function draftParamSources() {
   for (const m of draft.metrics || []) {
     const label = m.name ? `metric "${m.name}"` : 'metric';
     scan(m.name, label);
-    scan(m.regex, `${label} regex`);
     scan(m.unit, `${label} unit`);
-    for (const r of m.rules || []) scan(r.value, `${label} rule value`);
+    // Regex sources are never scanned for tokens (see datasetParamTexts).
+    for (const r of m.rules || []) {
+      if (r.op !== 'regex') scan(r.value, `${label} rule value`);
+    }
   }
   const out = {};
   for (const [k, v] of Object.entries(where)) out[k] = v.join(' · ');

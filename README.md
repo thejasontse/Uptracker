@@ -64,8 +64,10 @@ metric regexes, and rule values (and in template payloads when applied):
   "keep the brackets" escape hatch for brackets that were never meant as
   parameters (awk/bash idioms, PowerShell casts like `[math]::Round`). Each
   field is annotated with where its token lives (script, dataset name, a
-  metric's regex/unit, or a rule value), and the editor auto-suggests names
-  and pre-fills known ones after typing `[`. Tokens that don't start with a
+  metric's name/unit, or a rule value), and the editor auto-suggests names
+  and pre-fills known ones after typing `[`. Metric regexes and `regex`-rule
+  values are never scanned — their brackets are regex syntax (character
+  classes like `[A-Za-z]`), not parameters. Tokens that don't start with a
   letter (`[1]`, `[0-9]`) or contain non-word characters (`[ -f x ]`,
   `[[ ]]`, `[id,name]`) never match and stay literal.
 

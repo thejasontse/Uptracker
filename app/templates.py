@@ -162,12 +162,21 @@ def strip_self_referential(values: dict) -> dict:
 
 
 def _dataset_param_texts(payload: dict) -> list[str]:
-    """All template strings in a dataset payload that may contain ``[Param]`` tokens."""
+    """All template strings in a dataset payload that may contain ``[Param]``
+    tokens: name, script, every metric name/unit, every non-regex rule value.
+
+    Metric regexes and ``regex``-op rule values are NEVER scanned — their
+    square brackets are regex syntax (character classes like ``[A-Za-z]``),
+    not parameters, and would otherwise each grow a parameter field. Mirrors
+    ``admin/js/params.js datasetParamTexts``. Known node params (``[label]``)
+    inside a regex still substitute at collection time; they simply get no
+    input field here."""
     texts: list[str] = [payload.get("name", ""), payload.get("script", "")]
     for m in payload.get("metrics", []):
-        texts.extend([m.get("name", ""), m.get("regex", ""), m.get("unit", "")])
+        texts.extend([m.get("name", ""), m.get("unit", "")])
         for r in m.get("rules", []):
-            texts.append(r.get("value", ""))
+            if r.get("op") != "regex":
+                texts.append(r.get("value", ""))
     return [t for t in texts if isinstance(t, str)]
 
 

@@ -39,9 +39,10 @@ function _parseStatusDefault(raw) {
 let lastTest = null;     // parsed value entry from the most recent test run
 
 // All [Param] names in the whole dataset — name, script, every metric's
-// name/regex/unit and every rule value (this metric's draft rules included) —
-// mirroring the backend scan and the other dock pages, so validation here
-// covers exactly the tokens collection will resolve.
+// name/unit and every non-regex rule value (this metric's draft rules
+// included) — mirroring the backend scan and the other dock pages, so
+// validation here covers exactly the tokens collection will resolve.
+// Metric regexes are excluded (their brackets are regex syntax).
 function testParamNames() {
   const all = (dataset && dataset.metrics && dataset.metrics.length) ? dataset.metrics : [metric];
   const metrics = all.map((m) => (m.id === metric.id ? { ...m, rules: draft.rules } : m));

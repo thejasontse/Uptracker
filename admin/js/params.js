@@ -48,15 +48,22 @@ export function scanParams(texts) {
 
 // Every template string in a dataset-shaped object that may contain [Param]
 // tokens — mirrors app/templates.py _dataset_param_texts exactly (name,
-// script, every metric name/regex/unit, every rule value) so the Dataset,
+// script, every metric name/unit, every non-regex rule value) so the Dataset,
 // Metrics, and Rules pages never disagree with each other or with the backend
-// about which tokens exist. `metrics` may be a draft with unsaved edits;
-// non-string entries are skipped by scanParams.
+// about which tokens exist. Metric regexes and `regex`-op rule values are
+// NEVER scanned: their square brackets are regex syntax (character classes
+// like `[A-Za-z]`), not parameters — they would otherwise each grow a
+// parameter field. Known node params ([label], …) inside a regex still
+// substitute at collection time; they just get no input field here.
+// `metrics` may be a draft with unsaved edits; non-string entries are
+// skipped by scanParams.
 export function datasetParamTexts(ds) {
   const texts = [ds && ds.name, ds && ds.script];
   for (const m of (ds && ds.metrics) || []) {
-    texts.push(m && m.name, m && m.regex, m && m.unit);
-    for (const r of (m && m.rules) || []) texts.push(r && r.value);
+    texts.push(m && m.name, m && m.unit);
+    for (const r of (m && m.rules) || []) {
+      if (r && r.op !== 'regex') texts.push(r.value);
+    }
   }
   return texts;
 }
