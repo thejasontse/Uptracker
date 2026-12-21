@@ -58,12 +58,16 @@ metric regexes, and rule values (and in template payloads when applied):
   become empty strings).
 - **`[Square Bracket]` parameters** are named inputs. Three names auto-fill
   from the node — `label`, `id`, and `Network Path` (case-insensitive) — and
-  any other "intentional" name (Title Case like `[Host]`, multi-word like
-  `[Network Path]`) becomes a per-dataset parameter field the operator fills
-  in. A parameter with no value raises an error listing the missing names, and
-  the editor auto-suggests names and pre-fills known ones after typing `[`.
-  Lower-case single words like `[a-z]` or `[0-9]` stay literal, so regex
-  character classes are never mistaken for parameters.
+  every other bracketed token becomes a per-dataset parameter field the
+  operator can fill in, regardless of case (`[Host]` and `[pubkey_path]`
+  alike). Unfilled fields default to their literal `[Name]` text — the
+  "keep the brackets" escape hatch for brackets that were never meant as
+  parameters (awk/bash idioms, PowerShell casts like `[math]::Round`). Each
+  field is annotated with where its token lives (script, dataset name, a
+  metric's regex/unit, or a rule value), and the editor auto-suggests names
+  and pre-fills known ones after typing `[`. Tokens that don't start with a
+  letter (`[1]`, `[0-9]`) or contain non-word characters (`[ -f x ]`,
+  `[[ ]]`, `[id,name]`) never match and stay literal.
 
 Alert subject/body strings use the same `{{…}}` substitution (see Concepts).
 
