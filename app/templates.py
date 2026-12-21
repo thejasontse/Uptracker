@@ -29,6 +29,9 @@ _PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}}")
 # ``[1]`` and list literals like ``[id,name]`` are never mistaken for parameters.
 _PARAM = re.compile(r"\[(?=[A-Za-z])([A-Za-z0-9 _.\-]+)\]")
 
+# Bare token form of ``_PARAM`` (no brackets), used by :func:`is_param_name`.
+_PARAM_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9 _.\-]*")
+
 # Auto-fillable parameter names (lower-cased). See ``known_params``. The raw
 # DB field names are intentionally NOT parameters — only ``label``/``id`` and
 # the friendly UI label (``network path``) are, so the terminology stays
@@ -41,12 +44,14 @@ KNOWN_PARAM_KEYS = frozenset(
 def is_param_name(name: str) -> bool:
     """Whether a ``[token]`` is a parameter rather than literal text.
 
-    Parameters are intentionally-named: a known node field (any case), Title
-    Case (``[Host]``), or multi-word (``[Network Path]``). Lower-case
-    single words like ``[a-z]`` or ``[id]`` stay literal — this keeps regex
-    character classes and URL path segments out of the parameter fields.
+    Every token matched by :data:`_PARAM` is a parameter — lower-case single
+    words (``[pubkey_path]``) included. The regex's leading-letter + word-ish
+    charset keeps shell/regex idioms (``[1]``, ``[0-9]``, ``[ -f x ]``,
+    ``[[ ]]``) out entirely; a field's literal ``[Name]`` default is the escape
+    hatch for brackets that were never meant as parameters (awk/bash or
+    PowerShell like ``[math]::Round``). Mirrors ``admin/js/params.js``.
     """
-    return name.lower() in KNOWN_PARAM_KEYS or name[:1].isupper() or " " in name
+    return _PARAM_TOKEN.fullmatch(name) is not None
 
 
 def _lookup(ctx: dict, dotted: str) -> str:
@@ -90,9 +95,10 @@ def known_params(node: sqlite3.Row) -> dict:
 
 
 def extract_params(*texts: Any) -> list[str]:
-    """Return the distinct intentional ``[Param]`` names found in *texts*, in
-    first-seen order. Regex character classes and other lower-case single-word
-    brackets (``[a-z]``, ``[0-9]``) are skipped — see ``is_param_name``."""
+    """Return the distinct ``[Param]`` names found in *texts*, in first-seen
+    order. Every bracketed token matched by ``_PARAM`` counts — including
+    lower-case single words (``[pubkey_path]``); only non-matching idioms
+    (``[1]``, ``[ -f x ]``, ``[[ ]]``) are skipped — see ``is_param_name``."""
     seen: dict[str, None] = {}
     for text in texts:
         if not isinstance(text, str):
@@ -217,9 +223,10 @@ def apply_dataset_template(
     ``{{...}}`` placeholders resolve against the target node, and
     ``[Square Bracket]`` parameters resolve from the node's known fields
     (label/id plus the friendly network-path/network-resource labels) plus the
-    caller-supplied *params* mapping. Any
-    ``[Param]`` token with no value raises ``ValueError`` listing the missing
-    names, so the UI can prompt for them. Returns the created dataset summary.
+    caller-supplied *params* mapping. A ``[Param]`` token with no value falls
+    back to its literal ``[Name]`` (the admin UI's "keep the brackets"
+    default), so applying never fails on an unfilled token. Returns the created
+    dataset summary.
     """
     tpl = get_template(conn, template_id)
     if not tpl or tpl["template_type"] != "dataset":
@@ -234,10 +241,15 @@ def apply_dataset_template(
     for key, val in (params or {}).items():
         values[str(key).strip().lower()] = val
 
-    required = extract_params(*_dataset_param_texts(payload))
-    missing = [name for name in required if name.lower() not in values]
-    if missing:
-        raise ValueError("missing parameters: " + ", ".join(missing))
+    # Tokens with no supplied value fall back to their literal "[Name]" — the
+    # admin UI's documented default ("leave as [Name] if not a parameter").
+    # render_params leaves unknown tokens untouched anyway, so seeding the
+    # literal keeps the resolved script byte-identical while making the API
+    # total: applying a template (e.g. a bundled one containing
+    # ``[math]::Round``) never fails on a token the UI would treat as
+    # optional-with-literal-default.
+    for name in extract_params(*_dataset_param_texts(payload)):
+        values.setdefault(name.lower(), f"[{name}]")
 
     def _r(text: Any) -> str:
         return render_params(render(text or "", ctx), values)

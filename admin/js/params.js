@@ -12,11 +12,15 @@ export const PARAM_RE_SRC = String.raw`\[(?=[A-Za-z])([A-Za-z0-9 _.\-]+)\]`;
 // friendly UI label (network path) are.
 export const KNOWN_PARAM_KEYS = new Set(['label', 'id', 'network path']);
 
-// Intentional parameters are Title Case ([Host]), multi-word ([Network Path]),
-// or a known node field. Lower-case single words like [a-z] or
-// [0-9] stay literal — keeps regex character classes out of the param fields.
+// Every [token] matched by PARAM_RE_SRC is a parameter: lower-case single
+// words ([pubkey_path], [server]) get fields too. The regex's leading-letter +
+// word-ish charset keeps shell/regex idioms (`[1]`, `[0-9]`, `[ -f x ]`,
+// `[[ ]]`) out entirely; a field's literal "[Name]" default is the escape
+// hatch for brackets that were never meant as parameters (awk/bash/PowerShell
+// like `[math]::Round`). Known node-field keys keep their special handling
+// (prefill from the node, never persisted) regardless of case.
 export function isParamName(name) {
-  return KNOWN_PARAM_KEYS.has(name.toLowerCase()) || /^[A-Z]/.test(name) || /\s/.test(name);
+  return /^[A-Za-z][A-Za-z0-9 _.\-]*$/.test(name);
 }
 
 // Autocomplete candidates shown after typing `[`.
