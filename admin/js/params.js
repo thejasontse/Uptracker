@@ -46,6 +46,21 @@ export function scanParams(texts) {
   return seen;
 }
 
+// Every template string in a dataset-shaped object that may contain [Param]
+// tokens — mirrors app/templates.py _dataset_param_texts exactly (name,
+// script, every metric name/regex/unit, every rule value) so the Dataset,
+// Metrics, and Rules pages never disagree with each other or with the backend
+// about which tokens exist. `metrics` may be a draft with unsaved edits;
+// non-string entries are skipped by scanParams.
+export function datasetParamTexts(ds) {
+  const texts = [ds && ds.name, ds && ds.script];
+  for (const m of (ds && ds.metrics) || []) {
+    texts.push(m && m.name, m && m.regex, m && m.unit);
+    for (const r of (m && m.rules) || []) texts.push(r && r.value);
+  }
+  return texts;
+}
+
 // The friendly labels used on the node form, so [Network Path]
 // fills from the node's network path (mirrors app/templates.py).
 export function knownParams(node) {
@@ -126,7 +141,10 @@ export function paramDefault(name, node, paramValues) {
 // the brackets verbatim in the script when the token was never meant as a
 // parameter (awk/bash brackets). The seed is written into *paramValues* too, so
 // validation and saving see it even if the user never types in the field.
-export function paintParamFields(boxHost, fieldsHost, names, node, paramValues) {
+// *sources* (optional) maps a token name to where it lives ("script",
+// 'metric "X" regex', …); the annotation tells the user why a field exists
+// when its source is off-page (a template-provided metric or rule).
+export function paintParamFields(boxHost, fieldsHost, names, node, paramValues, sources) {
   if (!boxHost || !fieldsHost) return;
   if (!names.length) { boxHost.hidden = true; fieldsHost.innerHTML = ''; return; }
   boxHost.hidden = false;
@@ -137,7 +155,8 @@ export function paintParamFields(boxHost, fieldsHost, names, node, paramValues) 
   });
   fieldsHost.innerHTML = names.map((name, i) => {
     const isKnown = KNOWN_PARAM_KEYS.has(name.toLowerCase());
-    return `<div class="row"><div style="flex:1"><label class="f">${esc(name)}${isKnown ? ' <span class="muted">(from node)</span>' : ''}</label>
+    const src = sources && sources[name];
+    return `<div class="row"><div style="flex:1"><label class="f">${esc(name)}${isKnown ? ' <span class="muted">(from node)</span>' : ''}${src ? ` <span class="muted">· in ${esc(src)}</span>` : ''}</label>
       <input data-param="${esc(name)}" value="${esc(vals[i])}" placeholder="${isKnown ? '' : 'leave as [' + esc(name) + '] if not a parameter'}"></div></div>`;
   }).join('');
   fieldsHost.querySelectorAll('[data-param]').forEach((el) => {

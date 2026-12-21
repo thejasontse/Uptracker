@@ -55,6 +55,33 @@ function draftParamNames() {
   return scanParams(texts);
 }
 
+// Where each [Param] token lives in the draft — { [name]: "script · metric …" }
+// with multiple sources joined. Template-provided metrics/rules are not visible
+// on this page, so without the annotation a field whose token lives there looks
+// stale when the script is cleared (the field is live, its source is just
+// off-page). Deleting a token's last source removes the field on the next
+// refreshParams().
+function draftParamSources() {
+  const where = {};
+  const add = (name, src) => {
+    const list = where[name] || (where[name] = []);
+    if (!list.includes(src)) list.push(src);
+  };
+  const scan = (text, src) => { for (const n of scanParams([text])) add(n, src); };
+  scan(draft.name, 'dataset name');
+  scan(draft.script, 'script');
+  for (const m of draft.metrics || []) {
+    const label = m.name ? `metric "${m.name}"` : 'metric';
+    scan(m.name, label);
+    scan(m.regex, `${label} regex`);
+    scan(m.unit, `${label} unit`);
+    for (const r of m.rules || []) scan(r.value, `${label} rule value`);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(where)) out[k] = v.join(' · ');
+  return out;
+}
+
 // How the schedule reads in the dataset editor's summary line: on-demand
 // datasets (interval 0 / mode "none") never run from the timer.
 export function scheduleLabel(ds) {
@@ -236,7 +263,7 @@ function refreshParams() {
   paintParamFields(
     document.getElementById('tplParams'),
     document.getElementById('tplParamFields'),
-    names, editorNode, paramValues,
+    names, editorNode, paramValues, draftParamSources(),
   );
 }
 
