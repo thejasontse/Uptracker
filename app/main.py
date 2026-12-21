@@ -72,19 +72,19 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 
 class _BundleStaticFiles(StaticFiles):
-    """Static bundle with release-friendly caching.
+    """Static bundle cache policy: ``no-cache`` for everything.
 
-    JS/CSS/vendor assets are served immutable for a year — they only change on
-    deploy, and browsers revalidate cheaply via the ETag/Last-Modified that
-    StaticFiles already emits when a hard reload is needed. HTML documents keep
-    ``no-cache`` so a deploy is picked up on the next navigation."""
+    Bundle filenames are unhashed (``admin/js/params.js`` keeps the same URL
+    across deploys), so a year-long ``immutable``/``max-age`` on JS/CSS would
+    pin stale bundles in the browser — ``immutable`` explicitly tells browsers
+    NOT to revalidate, so a deploy would not be picked up short of a hard
+    refresh. ``no-cache`` still allows caching (responses carry ETag/
+    Last-Modified, so revalidation is a cheap 304 when nothing changed) while
+    guaranteeing every navigation sees the deployed code."""
 
     async def get_response(self, path: str, scope: Scope):
         response = await super().get_response(path, scope)
-        if response.headers.get("content-type", "").startswith("text/html"):
-            response.headers["Cache-Control"] = "no-cache"
-        else:
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Cache-Control"] = "no-cache"
         return response
 
 
