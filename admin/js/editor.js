@@ -9,7 +9,7 @@ import { state } from './state.js';
 import { breadcrumb, esc, toast } from './util.js';
 import {
   scanParams, datasetParamTexts, paramValueMap, paramDefault, renderMustaches,
-  customParamValues, paintParamFields, attachParamAutocomplete, substituteParams,
+  customParamValues, paintParamFields, attachParamAutocomplete,
 } from './params.js';
 import { showTestResult } from './dockTerminal.js';
 
@@ -132,10 +132,6 @@ export function renderDatasetEditor(body, node, ds, ctx) {
     <div id="tplParams" class="card" hidden>
       <div class="head"><span class="t">Parameters</span></div>
       <div id="tplParamFields"></div>
-      <div id="paramPreviewWrap" hidden>
-        <label class="f">Resolved script preview</label>
-        <pre id="paramPreview" class="muted" style="white-space:pre-wrap;margin:4px 0 0"></pre>
-      </div>
     </div>
     <div class="row">
       <div style="flex:1"><label class="f">Credential</label><select id="dsCred"></select></div>
@@ -267,35 +263,9 @@ function refreshParams() {
   paintParamFields(
     document.getElementById('tplParams'),
     document.getElementById('tplParamFields'),
-    names, editorNode, paramValues, draftParamSources(), updateParamPreview,
+    names, editorNode, paramValues, draftParamSources(),
   );
-  updateParamPreview();
 }
-
-// Live preview of the script with every [Param] token replaced by its current
-// value (node-derived + user-entered). The stored script intentionally keeps
-// the raw tokens so the dataset re-resolves per node — this preview is the
-// place the editor shows the resolved command, so filling a field visibly
-// changes it. Unfilled tokens render as their literal "[Name]" (paramDefault),
-// matching what Test run / collection produce for missing values.
-function updateParamPreview() {
-  const wrap = document.getElementById('paramPreviewWrap');
-  const pre = document.getElementById('paramPreview');
-  if (!wrap || !pre) return;
-  const names = draftParamNames();
-  if (!names.length) { wrap.hidden = true; pre.textContent = ''; return; }
-  // Seed unfilled tokens with their literal default so the preview matches
-  // what the backend would render (paintParamFields does the same seeding).
-  const values = paramValueMap(editorNode || {}, paramValues);
-  for (const name of names) {
-    if (values[name.toLowerCase()] === undefined) {
-      values[name.toLowerCase()] = paramDefault(name, editorNode, paramValues);
-    }
-  }
-  wrap.hidden = false;
-  pre.textContent = substituteParams(draft.script || '', values);
-}
-
 
 async function loadCredentials(sel) {
   const { credentials } = await api.listCredentials();

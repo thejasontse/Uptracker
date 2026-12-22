@@ -151,9 +151,7 @@ export function paramDefault(name, node, paramValues) {
 // *sources* (optional) maps a token name to where it lives ("script",
 // 'metric "X" regex', …); the annotation tells the user why a field exists
 // when its source is off-page (a template-provided metric or rule).
-// *onInput* (optional) is called with the token name after a field's value
-// changes, so callers can refresh derived UI (e.g. a resolved preview).
-export function paintParamFields(boxHost, fieldsHost, names, node, paramValues, sources, onInput) {
+export function paintParamFields(boxHost, fieldsHost, names, node, paramValues, sources) {
   if (!boxHost || !fieldsHost) return;
   if (!names.length) { boxHost.hidden = true; fieldsHost.innerHTML = ''; return; }
   boxHost.hidden = false;
@@ -169,11 +167,7 @@ export function paintParamFields(boxHost, fieldsHost, names, node, paramValues, 
       <input data-param="${esc(name)}" value="${esc(vals[i])}" placeholder="${isKnown ? '' : 'leave as [' + esc(name) + '] if not a parameter'}"></div></div>`;
   }).join('');
   fieldsHost.querySelectorAll('[data-param]').forEach((el) => {
-    el.oninput = () => {
-      paramValues[el.dataset.param] = el.value;
-      el.style.borderColor = '';
-      if (onInput) onInput(el.dataset.param);
-    };
+    el.oninput = () => { paramValues[el.dataset.param] = el.value; el.style.borderColor = ''; };
   });
 }
 

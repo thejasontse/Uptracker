@@ -65,9 +65,7 @@ metric regexes, and rule values (and in template payloads when applied):
   parameters (awk/bash idioms, PowerShell casts like `[math]::Round`). Each
   field is annotated with where its token lives (script, dataset name, a
   metric's name/unit, or a rule value), and the editor auto-suggests names
-  and pre-fills known ones after typing `[`. A live *resolved script
-  preview* under the fields shows the command with every token replaced by
-  its current value as you type. Metric regexes and `regex`-rule
+  and pre-fills known ones after typing `[`. Metric regexes and `regex`-rule
   values are never scanned — their brackets are regex syntax (character
   classes like `[A-Za-z]`), not parameters. Tokens that don't start with a
   letter (`[1]`, `[0-9]`) or contain non-word characters (`[ -f x ]`,
