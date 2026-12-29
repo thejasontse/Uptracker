@@ -3,7 +3,9 @@
 // script), schedule, and credential. Metrics live on their own page (metrics.js),
 // reached via "Add Metrics"/"Metrics". "Test run" is a dry run of the script.
 // Enforces the credential guard: saving a script/method/credential change while
-// a credential is attached requires re-entering the secret (HTTP 428 retry).
+// a credential is attached requires re-entering the secret (HTTP 428 retry),
+// and every test run with a credential re-prompts. The typed secret is verified
+// against the stored one server-side and never overwritten from this page.
 import { api } from './api.js';
 import { state } from './state.js';
 import { breadcrumb, esc, toast } from './util.js';
@@ -14,6 +16,12 @@ import {
 import { showTestResult } from './dockTerminal.js';
 
 const METHODS = ['bash', 'cmd', 'powershell'];
+// Env-var syntax per method, shown in the script hint for the selected method.
+const ENV_SYNTAX = {
+  bash: 'bash: <code>$SM_USER</code> / <code>$SM_SECRET</code>',
+  cmd: 'cmd: <code>%SM_USER%</code> / <code>%SM_SECRET%</code>',
+  powershell: 'powershell: <code>$env:SM_USER</code> / <code>$env:SM_SECRET</code>',
+};
 
 // Schedule units offered by the "Every <n> <unit>" row; seconds stored in the DB.
 const INTERVAL_UNITS = [
@@ -128,14 +136,14 @@ export function renderDatasetEditor(body, node, ds, ctx) {
       <div style="flex:1"><label class="f">Method</label><select id="dsMethod">${METHODS.map((m) => `<option ${m === draft.method ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div>
     <label class="f">Script / command</label>
     <textarea id="dsScript" placeholder="e.g. curl -s http://{{node.network_path}}/health">${esc(draft.script)}</textarea>
-    <p class="muted">Protocol probes are ordinary commands — <code>ping -c1 host</code>, <code>nc -z host 443</code>, <code>curl -s url</code>. Credentials are available to the script as <code>$SM_USER</code> / <code>$SM_SECRET</code>.</p>
+    <p class="muted">Protocol probes are ordinary commands — <code>ping -c1 host</code>, <code>nc -z host 443</code>, <code>curl -s url</code>. Credentials are injected into the script's environment — <span id="envSyntax">${ENV_SYNTAX[draft.method] || ENV_SYNTAX.bash}</span>.</p>
     <div id="tplParams" class="card" hidden>
       <div class="head"><span class="t">Parameters</span></div>
       <div id="tplParamFields"></div>
     </div>
     <div class="row">
       <div style="flex:1"><label class="f">Credential</label><select id="dsCred"></select></div>
-      <div style="flex:1"><label class="f">Secret</label><input id="dsSecret" type="password" placeholder="re-enter to save" autocomplete="new-password"></div>
+      <div style="flex:1"><label class="f">Secret</label><input id="dsSecret" type="password" placeholder="re-enter to test &amp; save" autocomplete="new-password"></div>
     </div>
     <div class="row"><button id="btnTest" class="small solid-grey">Test run</button></div>
     <hr class="sec">
@@ -170,7 +178,7 @@ export function renderDatasetEditor(body, node, ds, ctx) {
 
   loadCredentials(body.querySelector('#dsCred'));
 
-  body.querySelector('#dsMethod').onchange = () => refreshParams();
+  body.querySelector('#dsMethod').onchange = () => { refreshEnvHint(); refreshParams(); };
   // Mode switch: "Not scheduled" blanks the value and greys out both fields
   // (interval_s 0). Switching back to "Every" restores a usable default.
   body.querySelector('#dsScheduleMode').onchange = (e) => {
@@ -237,6 +245,7 @@ function applyTemplateToDraft(t) {
   }));
   document.getElementById('dsName').value = draft.name;
   document.getElementById('dsMethod').value = draft.method;
+  refreshEnvHint();
   document.getElementById('dsScript').value = draft.script;
   document.getElementById('dsTimeout').value = draft.timeout_s;
   // Re-seed the schedule row from the template's interval (mode: none when 0).
@@ -253,6 +262,12 @@ function applyTemplateToDraft(t) {
   valEl.disabled = mode === 'none';
   unitEl.disabled = mode === 'none';
   refreshParams();
+}
+
+// Show the credential env-var syntax for the currently selected method.
+function refreshEnvHint() {
+  const m = document.getElementById('dsMethod').value;
+  document.getElementById('envSyntax').innerHTML = ENV_SYNTAX[m] || ENV_SYNTAX.bash;
 }
 
 // Render one input per [Param] token found in the current draft. Node-field
@@ -337,6 +352,13 @@ function paramValuesPayload() {
 
 async function testRun() {
   if (!validateParams()) return;
+  // A test run proves possession: with a credential attached the secret must
+  // be re-entered (the server verifies it matches the stored one). The field
+  // is cleared after each run so every test re-prompts.
+  if (draft.credential_id && !draft.secret) {
+    promptForSecret('Re-enter the credential secret to test run.');
+    return;
+  }
   // The dry-run endpoint resolves [Param] tokens server-side (node-derived
   // params + the saved values), so send the raw script/regex as stored — the
   // same canonical path the Metrics and Rules pages use. Results go to the
@@ -348,10 +370,23 @@ async function testRun() {
       node_id: editorNode ? editorNode.id : state.selectedId, param_values: paramValues,
       metrics: (draft.metrics || []).map((m) => ({ name: m.name, regex: m.regex, group_index: m.group_index, cast: m.cast })),
     });
+    document.getElementById('dsSecret').value = '';
+    draft.secret = null;
     showTestResult(res, 'dataset editor');
   } catch (e) {
+    if (e.status === 428) promptForSecret(e.message);
     showTestResult({ ok: false, error: e.message, raw: '', parsed: [] }, 'dataset editor');
   }
+}
+
+// Inline secret prompt for the credential guard (428 on save, test runs):
+// flags the Secret field, focuses it, and toasts the reason.
+function promptForSecret(msg) {
+  const input = document.getElementById('dsSecret');
+  input.placeholder = 'REQUIRED — re-enter secret';
+  input.style.borderColor = 'var(--ng-danger)';
+  input.focus();
+  toast(msg, 'error');
 }
 
 // Save the dataset. The stored name/script keep their [Param] tokens; the
@@ -396,11 +431,7 @@ async function commit(node, ds, ctx, then) {
   } catch (e) {
     if (e.status === 428) {
       // Credential guard: prompt inline for the secret, then retry once.
-      const input = document.getElementById('dsSecret');
-      input.placeholder = 'REQUIRED — re-enter secret';
-      input.style.borderColor = 'var(--ng-danger)';
-      input.focus();
-      toast(e.message, 'error');
+      promptForSecret(e.message);
     } else {
       toast(e.message, 'error');
     }

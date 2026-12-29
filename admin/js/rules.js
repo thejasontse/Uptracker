@@ -233,11 +233,18 @@ async function testRules() {
     toast('Fill parameter' + (missing.length > 1 ? 's' : '') + ': ' + missing.join(', '), 'error');
     return;
   }
+  // A test run proves possession: with a credential attached the secret must
+  // be re-entered (the server verifies it matches the stored one).
+  let secret = null;
+  if (dataset.credential) {
+    secret = window.prompt(`Re-enter the secret for credential "${dataset.credential.name}":`);
+    if (!secret) { toast('Secret re-entry is required for a test run.', 'error'); return; }
+  }
   try {
     const pvals = paramValueMap(nodeRef, paramValues);
     const res = await api.testRun({
       method: dataset.method || 'local',
-      credential_id: dataset.credential ? dataset.credential.id : null,
+      credential_id: dataset.credential ? dataset.credential.id : null, secret,
       script: dataset.script,
       metrics: [{ name: metric.name, regex: metric.regex || '', group_index: metric.group_index || 1, cast: metric.cast || 'auto' }],
       node_id: nodeRef ? nodeRef.id : state.selectedId,

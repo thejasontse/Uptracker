@@ -6,8 +6,9 @@ export function renderCredentialsView(body, ctx) {
   body.innerHTML = `
   <div class="section">
     <h2>Credentials</h2>
-    <p class="muted">Secrets are encrypted at rest and never shown. Re-enter a secret whenever a
-      dataset's script changes.</p>
+    <p class="muted">Secrets are encrypted at rest and never shown. Test runs and guarded saves ask
+      you to re-enter a secret and verify it against the stored one — use "Re-enter secret" here to
+      rotate it.</p>
     <div id="credList"></div>
   </div>
   <div class="section">

@@ -15,8 +15,12 @@ Endpoints (all JSON):
 * status-levels (read-only, fixed vocabulary) + settings CRUD.
 
 Credential guard: PATCHing a dataset's ``script``/``method``/``credential_id``
-while a credential is attached requires re-entering the secret. This prevents
-a hijacked browser session from silently repurposing stored credentials.
+while a credential is attached requires re-entering the secret, and every test
+run with a credential attached requires it too. The re-entered secret is
+*verified against* the stored one and never overwritten from these endpoints
+(rotation happens only in ``PUT /api/credentials``). This prevents a hijacked
+browser session from silently repurposing stored credentials — and a typo from
+permanently corrupting one.
 """
 from __future__ import annotations
 
@@ -498,7 +502,7 @@ class DatasetBody(BaseModel):
     # exposes it ("Not scheduled" covers pausing); the column stays for the API.
     enabled: bool | None = None
     credential_id: int | None = None
-    secret: str | None = None          # re-entered secret (required on script change w/ credential)
+    secret: str | None = None          # re-entered secret; verified against the stored one, never overwritten here
     param_values: dict[str, str] | None = None   # [Param] token -> value; script keeps tokens
     hidden: bool = False               # hide from the dashboard (graph/dock/table/refresh)
     schedule_mode: str | None = None   # "every" | "none"; None = infer from interval_s
@@ -508,6 +512,20 @@ class DatasetBody(BaseModel):
 def _validate_method(method: str) -> None:
     if method not in ALL_METHODS:
         raise HTTPException(400, f"method must be one of {sorted(ALL_METHODS)}")
+
+
+def _verify_secret(secret_enc: str, typed: str) -> None:
+    """Prove possession: the typed secret must match the stored one. Dataset
+    and test endpoints never overwrite ``secret_enc`` — rotation lives in
+    ``PUT /api/credentials``."""
+    try:
+        stored = secret_box().decrypt(secret_enc)
+    except ValueError:
+        raise HTTPException(
+            409, "Stored secret could not be decrypted — re-enter it in the Credentials tab (needs re-key)"
+        ) from None
+    if stored != typed:
+        raise HTTPException(403, "Secret does not match the stored credential")
 
 
 def _schedule_config(body: DatasetBody, old=None) -> tuple[str, str]:
@@ -549,13 +567,13 @@ def create_dataset(node_id: str, body: DatasetBody) -> dict:
         if not conn.execute("SELECT id FROM nodes WHERE id=?", (node_id,)).fetchone():
             raise HTTPException(404, "node not found")
         cred_id = body.credential_id
-        if cred_id and not conn.execute("SELECT id FROM credentials WHERE id=?", (cred_id,)).fetchone():
-            raise HTTPException(400, "credential not found")
-        if cred_id and not body.secret:
-            raise HTTPException(428, "Precondition Required: entering a credential requires the secret to be (re)entered")
-        if cred_id and body.secret:
-            conn.execute("UPDATE credentials SET secret_enc=?, updated_at=? WHERE id=?",
-                         (secret_box().encrypt(body.secret), db.now_iso(), cred_id))
+        if cred_id:
+            row = conn.execute("SELECT secret_enc FROM credentials WHERE id=?", (cred_id,)).fetchone()
+            if not row:
+                raise HTTPException(400, "credential not found")
+            if not body.secret:
+                raise HTTPException(428, "Precondition Required: entering a credential requires the secret to be (re)entered")
+            _verify_secret(row["secret_enc"], body.secret)
         mode, unit = _schedule_config(body)
         # next_run_at is display metadata for the scheduler's due queue; an
         # on-demand dataset (interval_s <= 0, e.g. "Not scheduled") must not
@@ -594,8 +612,8 @@ def patch_dataset(dataset_id: int, body: DatasetBody) -> dict:
         if body.secret:
             if not cred_id:
                 raise HTTPException(400, "secret provided without a credential")
-            conn.execute("UPDATE credentials SET secret_enc=?, updated_at=? WHERE id=?",
-                         (secret_box().encrypt(body.secret), db.now_iso(), cred_id))
+            row = conn.execute("SELECT secret_enc FROM credentials WHERE id=?", (cred_id,)).fetchone()
+            _verify_secret(row["secret_enc"], body.secret)
         # Preserve the stored param_values when the caller omits them (None);
         # an explicit {} clears them. interval_s=None likewise keeps the stored
         # schedule seconds (the admin always sends a value; 0 = on demand).
@@ -683,7 +701,12 @@ def test_run(body: TestRunBody) -> dict:
             if not row:
                 raise HTTPException(400, "credential not found")
             username = row["username"]
-            secret = body.secret if body.secret else secret_box().decrypt(row["secret_enc"])
+            # Every test run with a credential proves possession: the secret
+            # must be re-entered and match the stored one (never overwritten).
+            if not body.secret:
+                raise HTTPException(428, "Precondition Required: re-enter the credential's secret for a test run")
+            _verify_secret(row["secret_enc"], body.secret)
+            secret = body.secret
     result = _run(body.method, script, body.timeout_s, secret, username)
     parsed = []
     for m in body.metrics:

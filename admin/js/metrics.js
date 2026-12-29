@@ -143,13 +143,20 @@ async function testRun() {
     toast('Fill parameter' + (missing.length > 1 ? 's' : '') + ': ' + missing.join(', '), 'error');
     return;
   }
+  // A test run proves possession: with a credential attached the secret must
+  // be re-entered (the server verifies it matches the stored one).
+  let secret = null;
+  if (dataset.credential) {
+    secret = window.prompt(`Re-enter the secret for credential "${dataset.credential.name}":`);
+    if (!secret) { toast('Secret re-entry is required for a test run.', 'error'); return; }
+  }
   // The dry-run endpoint resolves [Param] tokens server-side (node-derived
   // params + the values entered here), so send the raw script/regex as stored.
   // Results go to the fixed terminal at the bottom of the dock.
   try {
     const res = await api.testRun({
       method: dataset.method, script: dataset.script, timeout_s: dataset.timeout_s,
-      credential_id: dataset.credential ? dataset.credential.id : null,
+      credential_id: dataset.credential ? dataset.credential.id : null, secret,
       node_id: nodeRef ? nodeRef.id : state.selectedId, param_values: paramValues,
       metrics: draft.map((m) => ({ name: m.name, regex: m.regex, group_index: m.group_index, cast: m.cast })),
     });

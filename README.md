@@ -39,8 +39,11 @@ editable in the admin editor (and shown, read-only, on the dashboard).
   before emailing), and which status names qualify.
 - **Template** — reusable dataset (with metrics/rules); apply to other nodes.
   Templates can be exported/imported as a portable `.json` file.
-- **Credential** — encrypted at rest (Fernet keyfile). Secrets are write-only
-  and must be re-entered whenever a dataset's script/method/credential changes.
+- **Credential** — encrypted at rest (Fernet keyfile). Secrets are write-only.
+  Every test run, and every save that changes a dataset's script/method/credential,
+  requires re-entering the secret: it is verified against the stored one and never
+  overwritten from the editor. Rotate secrets with "Re-enter secret" in the
+  Credentials tab.
 
 Only the latest value per metric is stored — no historical time series. The UI
 polls `/api/snapshot` on an interval. Datasets flagged **Hide on dashboard** in
