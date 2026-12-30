@@ -501,7 +501,7 @@ class DatasetBody(BaseModel):
     # enabled=None on a patch keeps the stored flag. The admin UI no longer
     # exposes it ("Not scheduled" covers pausing); the column stays for the API.
     enabled: bool | None = None
-    credential_id: int | None = None
+    credential_id: int | None = None   # on patch: explicit null detaches, omitted keeps the stored one
     secret: str | None = None          # re-entered secret; verified against the stored one, never overwritten here
     param_values: dict[str, str] | None = None   # [Param] token -> value; script keeps tokens
     hidden: bool = False               # hide from the dashboard (graph/dock/table/refresh)
@@ -601,19 +601,24 @@ def patch_dataset(dataset_id: int, body: DatasetBody) -> dict:
         old = conn.execute("SELECT * FROM datasets WHERE id=?", (dataset_id,)).fetchone()
         if not old:
             raise HTTPException(404, "dataset not found")
-        cred_id = body.credential_id if body.credential_id is not None else old["credential_id"]
-        script_changed = (body.script != old["script"]) or (body.method != old["method"]) or (cred_id != old["credential_id"])
-        needs_secret = bool(cred_id) and script_changed
-        if needs_secret and not body.secret:
-            raise HTTPException(
-                428,
-                "Precondition Required: the retrieval script changed while a credential is attached — re-enter the secret",
-            )
-        if body.secret:
-            if not cred_id:
-                raise HTTPException(400, "secret provided without a credential")
+        # An explicit null detaches the credential (what the admin UI sends for
+        # "— none —"); an omitted field keeps the stored one.
+        cred_id = body.credential_id if "credential_id" in body.model_fields_set else old["credential_id"]
+        # Every save with a credential proves possession — the same guard as
+        # create and test runs: the secret must be re-entered and match the
+        # stored one (never overwritten here; rotation is PUT /api/credentials).
+        if cred_id:
+            if not body.secret:
+                raise HTTPException(
+                    428,
+                    "Precondition Required: saving a dataset with a credential requires the secret to be (re)entered",
+                )
             row = conn.execute("SELECT secret_enc FROM credentials WHERE id=?", (cred_id,)).fetchone()
+            if not row:
+                raise HTTPException(400, "credential not found")
             _verify_secret(row["secret_enc"], body.secret)
+        elif body.secret:
+            raise HTTPException(400, "secret provided without a credential")
         # Preserve the stored param_values when the caller omits them (None);
         # an explicit {} clears them. interval_s=None likewise keeps the stored
         # schedule seconds (the admin always sends a value; 0 = on demand).

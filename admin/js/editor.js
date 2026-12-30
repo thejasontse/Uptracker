@@ -2,9 +2,9 @@
 // This page edits only the dataset itself: how to retrieve raw data (method +
 // script), schedule, and credential. Metrics live on their own page (metrics.js),
 // reached via "Add Metrics"/"Metrics". "Test run" is a dry run of the script.
-// Enforces the credential guard: saving a script/method/credential change while
-// a credential is attached requires re-entering the secret (HTTP 428 retry),
-// and every test run with a credential re-prompts. The typed secret is verified
+// Enforces the credential guard: every save while a credential is attached
+// requires re-entering the secret (HTTP 428 flags the field; the next Save
+// carries it), and every test run re-prompts. The typed secret is verified
 // against the stored one server-side and never overwritten from this page.
 import { api } from './api.js';
 import { state } from './state.js';
@@ -430,7 +430,7 @@ async function commit(node, ds, ctx, then) {
     }
   } catch (e) {
     if (e.status === 428) {
-      // Credential guard: prompt inline for the secret, then retry once.
+      // Credential guard: flag the Secret field; the next Save carries it.
       promptForSecret(e.message);
     } else {
       toast(e.message, 'error');
