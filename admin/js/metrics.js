@@ -67,6 +67,14 @@ export function renderMetricsView(body, node, ds, navCtx) {
   body.querySelector('#btnTest').onclick = () => testRun();
   body.querySelector('#btnSave').onclick = async () => {
     try {
+      // Saving also PATCHes the dataset, and a credential-bound dataset
+      // requires the secret on every save (server-verified, never overwritten).
+      // Prompt before touching anything so a cancel saves nothing.
+      let saveSecret = null;
+      if (dataset.credential) {
+        saveSecret = window.prompt(`Re-enter the secret for credential "${dataset.credential.name}" to save:`);
+        if (!saveSecret) { toast('Secret re-entry is required to save.', 'error'); return; }
+      }
       await save();
       // Persist the [Param] values alongside the metrics so they survive a
       // reload and are used by scheduled collection. Only custom tokens are
@@ -78,7 +86,7 @@ export function renderMetricsView(body, node, ds, navCtx) {
         name: dataset.name, method: dataset.method, script: dataset.script,
         timeout_s: dataset.timeout_s, interval_s: dataset.interval_s,
         enabled: dataset.enabled, credential_id: dataset.credential ? dataset.credential.id : null,
-        param_values: persistParams,
+        param_values: persistParams, secret: saveSecret,
       });
       dataset.param_values = { ...persistParams };
       await ctx.onSaved(); toast('Saved.');
