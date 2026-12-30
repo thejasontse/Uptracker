@@ -372,11 +372,21 @@ async function testRun() {
     });
     document.getElementById('dsSecret').value = '';
     draft.secret = null;
+    clearSecretFlag();
     showTestResult(res, 'dataset editor');
   } catch (e) {
     if (e.status === 428) promptForSecret(e.message);
+    else toast(e.message, 'error'); // a rejected secret must not only live in the dock terminal
     showTestResult({ ok: false, error: e.message, raw: '', parsed: [] }, 'dataset editor');
   }
+}
+
+// Drop the red REQUIRED flag promptForSecret set, once a run or save succeeds.
+function clearSecretFlag() {
+  const input = document.getElementById('dsSecret');
+  if (!input) return;
+  input.placeholder = 're-enter to test & save';
+  input.style.borderColor = '';
 }
 
 // Inline secret prompt for the credential guard (428 on save, test runs):
@@ -418,6 +428,7 @@ async function commit(node, ds, ctx, then) {
   try {
     const saved = isCreate ? await api.createDataset(node.id, body) : await api.patchDataset(draft.id, body);
     draft.id = saved.id;
+    clearSecretFlag();
     if (isCreate) await createTemplateMetrics(saved.id, draft.metrics);
     await ctx.onSaved();
     if (then === 'metrics') {
